@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
     version,
     about = "EWEADN X87 键盘 Linux 驱动命令行工具",
     long_about = "通过 eweadnd 守护进程读写键盘配置，或诊断设备与 udev/systemd 状态。\n\
-                  示例:\n  eweadn status\n  eweadn profiles use 游戏方案\n  eweadn led set --mode breathing --rgb 255,80,80\n  eweadn keys set --key Caps --action keyboard:29\n  eweadn doctor --json"
+                  示例:\n  eweadn status\n  eweadn profiles use CS模式\n  eweadn led set --mode breathing --rgb 255,80,80\n  eweadn keys set --key Caps --action keyboard:29\n  eweadn doctor --json"
 )]
 pub struct Cli {
     /// Unix socket path of the daemon (default: XDG runtime dir).

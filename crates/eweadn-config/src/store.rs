@@ -197,7 +197,7 @@ mod tests {
     fn missing_file_creates_starter_config() {
         let dir = TempDir::new("missing");
         let store = ConfigStore::load(dir.file()).unwrap();
-        assert_eq!(store.config().profiles.len(), 3);
+        assert_eq!(store.config().profiles.len(), 4);
         assert!(store.needs_save());
         assert!(!store.repairs().is_empty());
     }
@@ -215,7 +215,7 @@ mod tests {
         assert!(!store.needs_save());
 
         let reloaded = ConfigStore::load(dir.file()).unwrap();
-        assert_eq!(reloaded.config().profiles.len(), 4);
+        assert_eq!(reloaded.config().profiles.len(), 5);
         assert_eq!(reloaded.config().profiles[0].name, "我的方案");
         assert_eq!(reloaded.config().settings.theme, ThemeMode::Dark);
         assert!(reloaded.config().profile(&id).is_some());

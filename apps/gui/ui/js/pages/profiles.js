@@ -265,7 +265,7 @@ export function createProfilesPage() {
       class: "input",
       type: "text",
       maxlength: "24",
-      placeholder: "例如：游戏方案",
+      placeholder: "例如：CS模式",
       "data-autofocus": "",
     });
     nameInput.value = profile?.name || `方案 ${store.snapshot.profiles.length + 1}`;

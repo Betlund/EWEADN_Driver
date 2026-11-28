@@ -221,6 +221,35 @@ impl Profile {
         }
     }
 
+    /// Built-in "CS 模式": A/D SOCD pair, red breathing lighting.
+    pub fn cs_mode() -> Profile {
+        let mut profile = Profile::new("CS模式", "A / D 冲突消除（中立），红色呼吸灯", "#FF5C7A");
+        profile.keys.insert(49, Action::Socd { mode: 4 });
+        profile.keys.insert(51, Action::Socd { mode: 4 });
+        profile.led = LedEffect {
+            mode: 0x07,
+            rgb: Rgb::new(255, 60, 90),
+            brightness: 4,
+            speed: 4,
+            ..LedEffect::default()
+        };
+        profile
+    }
+
+    /// Built-in "守望先锋模式": standard layout with `=` and Left Alt swapped.
+    pub fn overwatch_mode() -> Profile {
+        let mut profile = Profile::new(
+            "守望先锋模式",
+            "标准布局；= 与左 Alt 互换，适合守望先锋",
+            "#FF9F43",
+        );
+        // Slot 28 is the `=`/`+` key, slot 82 is Left Alt.  Each receives the
+        // action of the other key.
+        profile.keys.insert(28, Action::Keyboard { usage: 0xE2 });
+        profile.keys.insert(82, Action::Keyboard { usage: 0x2E });
+        profile
+    }
+
     /// Compact summary for the dashboard.
     pub fn summary(&self, active: bool) -> ProfileSummary {
         ProfileSummary {
@@ -343,16 +372,8 @@ impl Config {
         let mut default = Profile::new("默认方案", "全部按键保持出厂设置，白色常亮", "#7C8CFF");
         default.led = LedEffect::default();
 
-        let mut gaming = Profile::new("游戏方案", "A / D 冲突消除（中立），红色呼吸灯", "#FF5C7A");
-        gaming.keys.insert(49, Action::Socd { mode: 4 });
-        gaming.keys.insert(51, Action::Socd { mode: 4 });
-        gaming.led = LedEffect {
-            mode: 0x07,
-            rgb: Rgb::new(255, 60, 90),
-            brightness: 4,
-            speed: 4,
-            ..LedEffect::default()
-        };
+        let cs = Profile::cs_mode();
+        let overwatch = Profile::overwatch_mode();
 
         let mut office = Profile::new("办公方案", "暖色低亮度常亮，无线休眠 10 分钟", "#F2B84B");
         office.led = LedEffect {
@@ -368,7 +389,7 @@ impl Config {
         Config {
             schema: CONFIG_SCHEMA,
             active_profile_id,
-            profiles: vec![default, gaming, office],
+            profiles: vec![default, cs, overwatch, office],
             settings: Settings::default(),
             applied: AppliedProfile::default(),
         }
@@ -485,6 +506,38 @@ impl Config {
             self.profiles = starter.profiles;
             fixes.push("配置为空，已重新生成初始方案".to_string());
         }
+        // One-time migration of the built-in starter profiles:
+        //  * rename the old "游戏方案" to "CS模式"
+        //  * make sure the "守望先锋模式" preset exists
+        let has_cs = self.profiles.iter().any(|profile| profile.name == "CS模式");
+        if !has_cs {
+            if let Some(profile) = self
+                .profiles
+                .iter_mut()
+                .find(|profile| profile.name == "游戏方案")
+            {
+                profile.name = "CS模式".to_string();
+                profile.touch();
+                fixes.push("内置方案「游戏方案」已重命名为「CS模式」".to_string());
+            }
+        }
+        if !self
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "守望先锋模式")
+        {
+            // Keep the starter order (default, CS, Overwatch, office) for
+            // configurations that were created before this preset existed.
+            let insert_at = self
+                .profiles
+                .iter()
+                .position(|profile| profile.name == "CS模式")
+                .map(|index| index + 1)
+                .unwrap_or(self.profiles.len());
+            self.profiles.insert(insert_at, Profile::overwatch_mode());
+            fixes.push("已添加内置方案「守望先锋模式」".to_string());
+        }
+
         if self.active_profile().is_none() {
             self.active_profile_id = self.profiles[0].id.clone();
             fixes.push(format!(
@@ -565,21 +618,86 @@ mod tests {
     fn starter_config_is_valid() {
         let config = Config::starter();
         config.validate().unwrap();
-        assert_eq!(config.profiles.len(), 3);
+        assert_eq!(config.profiles.len(), 4);
         assert_eq!(config.active_profile().unwrap().name, "默认方案");
-        let gaming = &config.profiles[1];
-        assert_eq!(gaming.keys.len(), 2);
-        assert_eq!(gaming.led.mode, 0x07);
-        assert_eq!(config.profiles[2].performance.sleep_time_min, 10);
+        let names: Vec<&str> = config
+            .profiles
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["默认方案", "CS模式", "守望先锋模式", "办公方案"]
+        );
+        let cs = &config.profiles[1];
+        assert_eq!(cs.keys.len(), 2);
+        assert_eq!(cs.led.mode, 0x07);
+        let overwatch = &config.profiles[2];
+        assert_eq!(overwatch.keys.len(), 2);
+        assert_eq!(config.profiles[3].performance.sleep_time_min, 10);
+    }
+
+    #[test]
+    fn starter_overwatch_profile_swaps_equals_and_left_alt() {
+        let profile = Profile::overwatch_mode();
+        let table = profile.key_table().unwrap();
+        // `=` (slot 28) now sends Left Alt (0xE2), Left Alt (slot 82) sends `=` (0x2E).
+        assert_eq!(table.slot(28).unwrap().param2, 0xE2);
+        assert_eq!(table.slot(82).unwrap().param2, 0x2E);
+        // Everything else stays at the factory default.
+        assert_eq!(
+            table.slot(17).unwrap(),
+            eweadn_proto::keymap().key(17).unwrap().default
+        );
+    }
+
+    #[test]
+    fn repair_migrates_legacy_starter_profiles() {
+        let mut config = Config::starter();
+        // Simulate a configuration created by the first release.
+        config
+            .profiles
+            .retain(|profile| profile.name != "守望先锋模式");
+        config.profiles[1].name = "游戏方案".to_string();
+        let fixes = config.repair();
+        assert!(config
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "CS模式"));
+        assert!(!config
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "游戏方案"));
+        assert!(config
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "守望先锋模式"));
+        assert!(fixes.iter().any(|fix| fix.contains("CS模式")));
+        let names: Vec<&str> = config
+            .profiles
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["默认方案", "CS模式", "守望先锋模式", "办公方案"]
+        );
+        config.validate().unwrap();
+        // Running repair twice must not duplicate the new profile.
+        let count = config.profiles.len();
+        config.repair();
+        assert_eq!(config.profiles.len(), count);
     }
 
     #[test]
     fn profile_key_table_applies_overrides() {
         let config = Config::starter();
-        let gaming = &config.profiles[1];
-        let table = gaming.key_table().unwrap();
+        let cs = &config.profiles[1];
+        let table = cs.key_table().unwrap();
         assert_eq!(table.slot(49).unwrap().page_type, 11);
         assert_eq!(table.slot(49).unwrap().param1, 4);
+        // SOCD pair signature is written to both slots.
+        assert_eq!(table.slot(49).unwrap(), table.slot(51).unwrap());
         // Untouched slots stay at their factory default.
         assert_eq!(
             table.slot(0).unwrap(),

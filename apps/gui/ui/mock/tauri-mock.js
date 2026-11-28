@@ -86,7 +86,7 @@ const profiles = [
   },
   {
     id: "p_2b8e4d10",
-    name: "游戏方案",
+    name: "CS模式",
     description: "1000 Hz 回报率，A/D 启用 SOCD 后击优先",
     color: "#FF5D73",
     created_at_ms: T - 18 * hour,
@@ -110,6 +110,21 @@ const profiles = [
       win_lock: true,
       sleep_time_min: 0,
     }),
+    macros: [],
+  },
+  {
+    id: "p_9d4f0c21",
+    name: "守望先锋模式",
+    description: "标准布局；= 与左 Alt 互换",
+    color: "#FF9F43",
+    created_at_ms: T - 14 * hour,
+    updated_at_ms: T - 2 * hour,
+    keys: {
+      28: { type: "keyboard", usage: 226 },
+      82: { type: "keyboard", usage: 46 },
+    },
+    led: led({ mode: 1, rgb: { r: 255, g: 255, b: 255 }, brightness: 5, speed: 5 }),
+    performance: perf({ report_rate: 3, debounce_level: 3, sleep_time_min: 3 }),
     macros: [],
   },
   {

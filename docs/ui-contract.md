@@ -237,7 +237,7 @@ Global requirements:
 `ui/mock/tauri-mock.js` defines `window.__TAURI__` when missing. It must:
 
 - implement every command above with in-memory profiles (3 demo profiles:
-  默认方案, 游戏方案, 办公方案) and a fake connected device;
+  默认方案, CS模式, 守望先锋模式, 办公方案) and a fake connected device;
 - load `ui/mock/keymap.json` and `ui/mock/actions.json` for `catalog`;
 - simulate `profile_activate` (60 ms delay, updates active profile + hardware
   state + emits `app://snapshot` and a success toast);

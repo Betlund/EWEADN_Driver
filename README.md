@@ -128,9 +128,10 @@ eweadn device keys --json
 
 # 方案
 eweadn profiles list
-eweadn profiles create "游戏方案" --from 默认方案 --color "#FF5C7A"
-eweadn profiles use 游戏方案
-eweadn profiles export 游戏方案 --output game.json
+eweadn profiles create "CS模式" --from 默认方案 --color "#FF5C7A"
+eweadn profiles use CS模式
+eweadn profiles use 守望先锋模式
+eweadn profiles export 守望先锋模式 --output overwatch.json
 eweadn profiles import game.json
 
 # 改键（自动保存到当前方案并下发）

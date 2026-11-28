@@ -126,7 +126,7 @@ Disconnected 并在下次连接时重试。整个管线有 12 s 预算，防止 
   "profiles": [
     {
       "id": "p_7f3a91c2",
-      "name": "游戏方案",
+      "name": "CS模式",
       "description": "A / D 冲突消除（中立），红色呼吸灯",
       "color": "#FF5C7A",
       "created_at_ms": 1795760000000,
