@@ -200,6 +200,7 @@ pub enum KeysCommand {
         #[arg(long)]
         key: String,
         /// Action spec: keyboard:USAGE, consumer:VALUE, mouse:P1:P2, func:VALUE, socd:MODE.
+        /// SOCD must be set on exactly two opposite keys with the same mode (e.g. A and D).
         #[arg(long)]
         action: String,
         /// Save the profile but do not write it to the keyboard.

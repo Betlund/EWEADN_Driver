@@ -267,6 +267,54 @@ async function main() {
   const { errors: keymapErrors, failed: keymapFailed } = cdp.takeErrors();
   record("interaction:keymap", { drawerVisible, drawerTitle, rows, saveStatus, dirtyChip, drawerClosed, errors: keymapErrors, failed: keymapFailed });
 
+  // --- SOCD pairing hint (A + D) -----------------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=keymap`);
+  await sleep(800);
+  await cdp.click('.key[data-slot="49"]');
+  await sleep(500);
+  await cdp.click("#tab-socd");
+  await sleep(400);
+  const socdRows = await cdp.evaluate(
+    "document.querySelectorAll('.key-editor-list button.action-row').length"
+  );
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.key-editor-list button.action-row')];
+    rows[2]?.click();
+    return true;
+  })()`);
+  await sleep(500);
+  const socdSingleHint = await cdp.evaluate(
+    "document.querySelector('.key-editor-list .action-group-label')?.textContent || ''"
+  );
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(700);
+  await cdp.click('.key[data-slot="51"]');
+  await sleep(500);
+  await cdp.click("#tab-socd");
+  await sleep(400);
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.key-editor-list button.action-row')];
+    rows[2]?.click();
+    return true;
+  })()`);
+  await sleep(700);
+  const socdPairedHint = await cdp.evaluate(
+    "document.querySelector('.key-editor-list .action-group-label')?.textContent || ''"
+  );
+  await cdp.screenshot("keymap-socd-dark");
+  const { errors: socdErrors, failed: socdFailed } = cdp.takeErrors();
+  record("interaction:socd", {
+    socdRows,
+    socdSingleHint,
+    socdPairedHint,
+    errors: socdErrors,
+    failed: socdFailed,
+  });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(400);
+
   // --- lighting mode + sync ----------------------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=lighting`);
   await cdp.click(".mode-grid .mode-card:nth-child(8)");

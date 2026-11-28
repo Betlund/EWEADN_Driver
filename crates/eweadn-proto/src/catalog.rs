@@ -102,6 +102,15 @@ impl KeyMap {
         self.is_physical(slot) && !self.fixed_slots.contains(&slot)
     }
 
+    /// Look up a physical key by its factory default USB HID usage.
+    pub fn key_by_default_usage(&self, usage: u16) -> Option<&KeyMapKey> {
+        self.keys().find(|key| {
+            key.default.page_type == 2
+                && u16::from(key.default.param2) == usage
+                && key.usage == usage
+        })
+    }
+
     /// Factory default table.
     pub fn default_table(&self) -> crate::keys::KeyTable {
         crate::keys::KeyTable::factory_default()

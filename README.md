@@ -113,7 +113,7 @@ eweadn-gui         # 打开图形界面
 | --- | --- |
 | **概览** | 设备状态/固件/电量、87 键键盘预览、当前方案快捷切换、回报率/休眠/消抖/灯效指标、最近活动 |
 | **配置方案** | 新建/复制/编辑/导出/导入/删除方案，一键应用；当前方案高亮 |
-| **按键映射** | 点击任意物理键，从 120 个键盘动作 / 17 个媒体动作 / 7 个鼠标动作 / 153 个厂商功能 / 4 种 SOCD 中选择；单键或全部恢复出厂；Fn 键由固件固定 |
+| **按键映射** | 点击任意物理键，从 120 个键盘动作 / 17 个媒体动作 / 7 个鼠标动作 / 153 个厂商功能 / 4 种 SOCD 中选择（SOCD 需要成对设置，如 A + D）；单键或全部恢复出厂；Fn 键由固件固定 |
 | **灯效** | 22 种灯效动画预览、主/副色、幻彩模式、亮度/速度 1–5 档、方向、心动时刻子模式；修改后自动保存到方案并实时同步到键盘 |
 | **性能** | 回报率 125/250/500/1000 Hz、消抖 1–5 档、无线休眠 0–30 分钟、Win 锁、Windows/macOS 模式、恢复出厂（输入 RESET 确认） |
 | **设置** | 主题（跟随系统/浅色/深色）、开机自启动与服务控制、socket/HTTP/token 信息、全部方案导入导出、关于 |
@@ -135,7 +135,8 @@ eweadn profiles import game.json
 
 # 改键（自动保存到当前方案并下发）
 eweadn keys set --key Caps --action keyboard:29      # Caps → LeftCtrl
-eweadn keys set --key A --action socd:4              # A 参与 SOCD（中立）
+eweadn keys set --key A --action socd:4              # A + D 组成 SOCD 配对
+eweadn keys set --key D --action socd:4              # 两个键要选相同模式
 eweadn keys set --key F1 --action consumer:233       # F1 → 音量+
 eweadn keys set --key F2 --action func:11            # F2 → 厂商功能（灯光效果切换）
 eweadn keys reset --key Caps

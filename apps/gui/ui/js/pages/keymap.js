@@ -412,6 +412,22 @@ export function createKeymapPage() {
     }
 
     function setAction(action) {
+      if (action?.type === "socd") {
+        // The firmware stores one SOCD signature in both slots of a key pair;
+        // a lone or mode-mismatched entry would disable the keys entirely, so
+        // keep the pair consistent while editing (one pair per profile for now).
+        const peers = Object.entries(keys).filter(
+          ([peerSlot, peerAction]) => Number(peerSlot) !== Number(slot) && peerAction?.type === "socd"
+        );
+        if (peers.length >= 2) {
+          toast("error", "当前方案已有一对 SOCD 按键；请先恢复其中一个，再设置新的配对");
+          return;
+        }
+        if (peers.length === 1 && peers[0][1].mode !== action.mode) {
+          toast("error", "一对 SOCD 按键必须使用相同模式，请让两个按键选择同一模式");
+          return;
+        }
+      }
       if (!action) delete keys[slot];
       else keys[slot] = action;
       renderCurrent();
@@ -522,7 +538,29 @@ export function createKeymapPage() {
           (item) => `FN ${item.value}`
         );
       } else if (activeTab === "socd") {
-        groupedList(actions.socd, null, (item) => ({ type: "socd", mode: item.value }), (item) => `SOCD ${item.value}`);
+        const socdPeers = Object.entries(keys).filter(
+          ([peerSlot, peerAction]) => Number(peerSlot) !== Number(slot) && peerAction?.type === "socd"
+        );
+        const pairState =
+          socdPeers.length === 1
+            ? `已与「${keyBySlot(Number(socdPeers[0][0]))?.label || "?"}」配对，两个按键会同时生效`
+            : socdPeers.length === 0
+              ? "尚未配对：请再到相反方向的另一个按键上设置相同的 SOCD 模式（例如 A 和 D）"
+              : "当前方案已有其它 SOCD 配对；只支持一对，请先恢复其中一个";
+        listHost.append(
+          h(
+            "div",
+            { class: "action-group-label" },
+            h("span", { text: "SOCD（同键冲突消除）" }),
+            h("span", { class: "action-row-desc", text: pairState })
+          )
+        );
+        groupedList(
+          actions.socd,
+          null,
+          (item) => ({ type: "socd", mode: item.value }),
+          (item) => `SOCD ${item.value}`
+        );
       }
     }
 

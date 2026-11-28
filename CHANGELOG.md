@@ -15,6 +15,11 @@
 
 ### 修复
 
+- 游戏方案中 A / D 完全无法按下：SOCD 槽位只写了模式，缺少 param2/param3 的配对键
+  usage，固件把无效签名当成「禁用」。现在驱动把两个 SOCD 槽位合并为
+  `[pageType=11, mode, key1, key2]` 并同时写入两个槽位；不完整或模式不一致的组合
+  会被安全忽略（按键保持出厂功能）。GUI 增加配对状态提示并强制同一对按键使用
+  相同模式。
 - 修复 udev 规则匹配：`ATTRS{bInterfaceNumber}` 写在厂商属性之后永远无法匹配，导致
   `/dev/eweadn-hidraw` 稳定链接不生成；改用 `ENV{HID_ID}` / `ENV{HID_PHYS}` 匹配
   （已在真机 HID 描述符上用 `udevadm test` 验证）。

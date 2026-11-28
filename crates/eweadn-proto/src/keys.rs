@@ -15,7 +15,7 @@
 //! not expose; they are decoded into [`Action::Raw`] so that reading a device
 //! never loses information.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -258,6 +258,10 @@ impl Action {
     }
 }
 
+fn fixed_slot(slot: u8) -> bool {
+    keymap().fixed_slots.contains(&slot)
+}
+
 /// The complete 128-slot key table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyTable {
@@ -291,10 +295,63 @@ impl KeyTable {
 
     /// Table with a sparse set of profile overrides applied on top of the
     /// factory defaults.
+    ///
+    /// SOCD (snap tap) is special: the firmware stores one signature of the
+    /// form `[pageType=11, mode, key1_usage, key2_usage]` in *both* slots of the
+    /// key pair, so a single override is only meaningful together with its
+    /// peer.  Incomplete or inconsistent SOCD groups are ignored (the affected
+    /// keys keep their factory behaviour) instead of being written as an
+    /// invalid signature - the latter makes those keys stop working entirely.
     pub fn with_overrides(overrides: &BTreeMap<u8, Action>) -> Result<KeyTable> {
         let mut table = KeyTable::factory_default();
+
+        let socd_entries: Vec<(u8, u8)> = overrides
+            .iter()
+            .filter_map(|(slot, action)| match action {
+                Action::Socd { mode } => Some((*slot, *mode)),
+                _ => None,
+            })
+            .collect();
+        let mut encoded_socd_slots: BTreeSet<u8> = BTreeSet::new();
+        if socd_entries.len() == 2 && socd_entries[0].1 == socd_entries[1].1 {
+            let mode = socd_entries[0].1;
+            let first = keymap().key(socd_entries[0].0).cloned();
+            let second = keymap().key(socd_entries[1].0).cloned();
+            if let (Some(first), Some(second)) = (first, second) {
+                if first.slot != second.slot && !fixed_slot(first.slot) && !fixed_slot(second.slot)
+                {
+                    // param2/param3 carry the HID usage (hex16) of both keys.
+                    let (low, high) = if first.default.param2 <= second.default.param2 {
+                        (first, second)
+                    } else {
+                        (second, first)
+                    };
+                    let signature = KeySlot::new(
+                        PageType::Socd as u8,
+                        mode,
+                        low.default.param2,
+                        high.default.param2,
+                    );
+                    table.slots[low.slot as usize] = signature;
+                    table.slots[high.slot as usize] = signature;
+                    encoded_socd_slots.insert(low.slot);
+                    encoded_socd_slots.insert(high.slot);
+                }
+            }
+        }
+
         for (slot, action) in overrides {
-            table.set_action(*slot, action)?;
+            match action {
+                Action::Socd { .. } => {
+                    // Encoded above when the pair is complete; otherwise keep
+                    // the factory default and let the UI show a hint.
+                    // Incomplete / inconsistent SOCD groups keep the factory
+                    // default; the GUI shows a hint instead of writing an
+                    // invalid signature that would disable the keys.
+                    let _ = &encoded_socd_slots;
+                }
+                _ => table.set_action(*slot, action)?,
+            }
         }
         Ok(table)
     }
@@ -453,6 +510,48 @@ mod tests {
         assert!(Action::Consumer { value: 0x7777 }.validate().is_err());
         assert!(Action::Func { value: 11 }.validate().is_ok());
         assert!(Action::Func { value: 4000 }.validate().is_err());
+    }
+
+    #[test]
+    fn socd_pair_writes_shared_signature_to_both_slots() {
+        // A (slot 49, HID usage 4) + D (slot 51, usage 7), neutral mode.
+        let overrides = BTreeMap::from([
+            (49u8, Action::Socd { mode: 4 }),
+            (51u8, Action::Socd { mode: 4 }),
+        ]);
+        let table = KeyTable::with_overrides(&overrides).unwrap();
+        let signature = KeySlot::new(11, 4, 4, 7);
+        assert_eq!(table.slot(49).unwrap(), signature);
+        assert_eq!(table.slot(51).unwrap(), signature);
+        // Unrelated keys keep their factory defaults.
+        assert_eq!(table.slot(50).unwrap(), keymap().key(50).unwrap().default);
+    }
+
+    #[test]
+    fn incomplete_or_mismatched_socd_is_ignored() {
+        let single = BTreeMap::from([(49u8, Action::Socd { mode: 4 })]);
+        let table = KeyTable::with_overrides(&single).unwrap();
+        assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
+
+        let mismatched = BTreeMap::from([
+            (49u8, Action::Socd { mode: 4 }),
+            (51u8, Action::Socd { mode: 1 }),
+        ]);
+        let table = KeyTable::with_overrides(&mismatched).unwrap();
+        assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
+        assert_eq!(table.slot(51).unwrap(), keymap().key(51).unwrap().default);
+    }
+
+    #[test]
+    fn socd_requires_physical_keys() {
+        // Slot 85 is the fixed Fn key and cannot participate in a pair.
+        let overrides = BTreeMap::from([
+            (49u8, Action::Socd { mode: 4 }),
+            (85u8, Action::Socd { mode: 4 }),
+        ]);
+        let table = KeyTable::with_overrides(&overrides).unwrap();
+        assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
+        assert_eq!(table.slot(85).unwrap(), keymap().key(85).unwrap().default);
     }
 
     #[test]
