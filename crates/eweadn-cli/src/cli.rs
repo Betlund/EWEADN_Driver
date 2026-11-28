@@ -293,6 +293,9 @@ pub enum DaemonCommand {
     Stop,
     /// Restart the daemon.
     Restart,
+    /// Stop every eweadnd instance and remove a stale socket (fixes duplicate
+    /// daemons that keep the keyboard device locked).
+    Clean,
     /// Print the last lines of the daemon log.
     Log {
         /// Number of lines to print.

@@ -171,7 +171,7 @@ sudo ./uninstall.sh --system   # 删除 udev 规则（组保留，可手动 grou
 | `未找到 EWEADN X87 键盘` | 键盘未插好；2.4G 接收器未配对；`sysfs` 被其它驱动占用。用 `eweadn discover` 看是否枚举出厂商接口（usage=`ff68:61`）。 |
 | 设备发现成功但 `/dev/hidrawN` 不存在 | hidraw 内核模块缺失或 udev 未创建设备节点。`sudo modprobe hidraw`、`udevadm trigger`，再检查 `ls /dev/hidraw*`。 |
 | `权限不足` | 未安装 udev 规则或未重新登录；`sudo ./install.sh --system` 后重新登录；确保 `id -nG` 含 `eweadn`。 |
-| `设备已被其他进程独占` | 同时运行了两个 `eweadnd`/旧的 Python 脚本；`pgrep -af eweadnd` 清理后重启服务。 |
+| `设备已被其他进程独占` / 键盘已插好但显示「未检测到设备」或「设备异常」 | 另一个进程（最常见是残留的旧 `eweadnd` 实例）持有 `/dev/hidrawN` 的 flock。驱动会扫描 `/proc` 并在设备详情里列出占用者 PID；运行 `eweadn daemon clean` 结束所有残留实例，再 `eweadn daemon start`（或 `systemctl --user restart eweadnd`）。守护进程另有 `<socket>.lock` 单实例锁，正常情况下不会出现两个实例。 |
 | 守护进程反复重启 | `eweadn daemon log` / `journalctl --user -u eweadnd` 查看；常见为 HTTP 端口被占用（会在日志中提示并继续运行）或配置文件损坏（自动从 `.bak` 恢复）。 |
 | 方案切换很慢 | 2.4G 干扰或鼠标回报率极高时可能重试；驱动默认 500 ms/帧超时、1 次重试，并会跳过内容相同的写入。可换有线连接验证。 |
 | GUI 打不开 | 缺少 WebKitGTK 4.1 运行库；`cargo build --release` 失败时检查 `webkit2gtk-4.1.pc` 是否存在。 |
@@ -201,3 +201,7 @@ eweadn doctor
 ```
 
 配置格式向后兼容（`schema: 1`，只增字段）；升级不会清空方案。
+
+升级时 `install.sh` 会重启 systemd 用户服务。如果此时桌面上还有之前由 GUI
+自动拉起的旧 `eweadnd` 进程，新服务会因单实例锁/设备 flock 无法启动，并在日志里
+写出占用者 PID；执行一次 `eweadn daemon clean` 后再启动服务即可。

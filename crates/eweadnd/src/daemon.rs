@@ -12,6 +12,7 @@ use eweadn_proto::{GameMode, LedEffect};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
+use crate::instance::InstanceLock;
 use crate::types::{
     ActivationResult, ApplyState, CreateProfileInput, DeviceKeysView, DeviceRuntime, ProfilePatch,
     SettingsPatch,
@@ -590,6 +591,8 @@ pub struct DaemonHandle {
     pub http_addr: Option<SocketAddr>,
     /// Configuration file path.
     pub config_path: PathBuf,
+    /// Single-instance lock; released when the handle is dropped.
+    _instance_lock: InstanceLock,
     runtime: Option<std::thread::JoinHandle<()>>,
     ipc: Option<std::thread::JoinHandle<()>>,
     http: Option<std::thread::JoinHandle<()>>,
@@ -616,6 +619,11 @@ impl DaemonHandle {
 
 /// Start a daemon instance.
 pub fn start(options: StartOptions) -> Result<DaemonHandle, Box<dyn std::error::Error>> {
+    // Refuse to start a second instance early: two daemons on the same socket
+    // would otherwise race for /dev/hidrawN and the loser would report a
+    // confusing "device busy" error.
+    let instance_lock = InstanceLock::acquire(&options.socket_path)
+        .map_err(|message| std::io::Error::new(std::io::ErrorKind::AddrInUse, message))?;
     let mut store = ConfigStore::load(&options.config_path)?;
     if store.needs_save() {
         store.save()?;
@@ -719,6 +727,7 @@ pub fn start(options: StartOptions) -> Result<DaemonHandle, Box<dyn std::error::
         socket_path: options.socket_path,
         http_addr,
         config_path: options.config_path,
+        _instance_lock: instance_lock,
         runtime: Some(runtime),
         ipc: Some(ipc),
         http,

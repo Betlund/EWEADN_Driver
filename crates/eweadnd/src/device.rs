@@ -148,3 +148,114 @@ pub fn short_detail(detail: impl Into<String>) -> String {
         trimmed.to_string()
     }
 }
+
+// ---------------------------------------------------------------------------
+// /proc based diagnostics
+// ---------------------------------------------------------------------------
+
+/// One process that currently owns an open hidraw file descriptor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HidrawHolder {
+    /// Process id.
+    pub pid: u32,
+    /// Process name (`comm`).
+    pub name: String,
+    /// Device path the descriptor points at.
+    pub target: String,
+}
+
+fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+fn proc_pids() -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .collect()
+}
+
+fn pid_comm(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_else(|_| format!("pid {pid}"))
+}
+
+fn pid_uid(pid: u32) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}"))
+        .ok()
+        .map(|metadata| metadata.uid())
+}
+
+fn pid_exe_name(pid: u32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let name = path.file_name()?.to_string_lossy().to_string();
+    Some(name.trim_end_matches(" (deleted)").to_string())
+}
+
+/// Find running `eweadnd` processes owned by the current user.
+pub fn find_daemon_processes(exclude_pid: Option<u32>) -> Vec<(u32, String)> {
+    let uid = current_uid();
+    let mut result = Vec::new();
+    for pid in proc_pids() {
+        if Some(pid) == exclude_pid || pid_uid(pid) != Some(uid) {
+            continue;
+        }
+        let name = pid_comm(pid);
+        let exe = pid_exe_name(pid).unwrap_or_default();
+        let is_daemon = exe == "eweadnd" || name == "eweadnd";
+        if is_daemon {
+            result.push((pid, name));
+        }
+    }
+    result.sort_by_key(|(pid, _)| *pid);
+    result
+}
+
+/// Find processes (of the current user) that hold a hidraw device open.
+pub fn find_hidraw_holders(exclude_pid: Option<u32>) -> Vec<HidrawHolder> {
+    use std::collections::BTreeSet;
+
+    let uid = current_uid();
+    let mut holders = Vec::new();
+    let mut seen = BTreeSet::new();
+    for pid in proc_pids() {
+        if Some(pid) == exclude_pid || pid_uid(pid) != Some(uid) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(target) = std::fs::read_link(entry.path()) else {
+                continue;
+            };
+            let target = target.to_string_lossy().to_string();
+            if !target.contains("hidraw") {
+                continue;
+            }
+            if seen.insert((pid, target.clone())) {
+                holders.push(HidrawHolder {
+                    pid,
+                    name: pid_comm(pid),
+                    target,
+                });
+            }
+        }
+    }
+    holders.sort_by_key(|holder| (holder.pid, holder.target.clone()));
+    holders
+}
+
+/// Compact human readable holder list, e.g. `pid 1234 (eweadnd) -> /dev/hidraw3`.
+pub fn describe_hidraw_holders(holders: &[HidrawHolder]) -> String {
+    holders
+        .iter()
+        .map(|holder| format!("pid {} ({}) -> {}", holder.pid, holder.name, holder.target))
+        .collect::<Vec<_>>()
+        .join("；")
+}

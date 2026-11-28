@@ -147,6 +147,7 @@ eweadn performance set --report-rate 1000 --debounce 2 --sleep 5 --win-lock off
 
 # 诊断 / 调试
 eweadn doctor --json
+eweadn daemon clean       # 结束残留 daemon 实例（设备被占用时）
 eweadn discover
 eweadn subscribe            # 打印守护进程事件流
 eweadn daemon log --lines 100

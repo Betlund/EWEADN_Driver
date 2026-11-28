@@ -107,13 +107,11 @@ pub fn ensure_daemon(paths: &GuiPaths) -> Result<String, String> {
         return Ok("already-running".to_string());
     }
     if systemd_unit_installed() && !paths.mock {
-        if let Err(error) = systemctl(&["start", SERVICE_UNIT]) {
-            // Fall through to a plain process spawn; the unit may be stale.
-            eprintln!("systemctl start failed: {error}");
-        } else {
-            wait_for_socket(&paths.socket, Duration::from_secs(8))?;
-            return Ok("systemd".to_string());
-        }
+        // Never fall back to a second plain-process daemon here: two daemons
+        // would race for the keyboard device and one would report "busy".
+        systemctl(&["start", SERVICE_UNIT])?;
+        return wait_for_socket(&paths.socket, Duration::from_secs(10))
+            .map(|()| "systemd".to_string());
     }
     let binary = find_daemon_binary().ok_or_else(|| {
         "找不到 eweadnd 可执行文件：请先运行 install.sh 或 cargo build".to_string()
@@ -319,6 +317,9 @@ pub fn service_control(action: &str, paths: &GuiPaths) -> Result<Value, String> 
                 systemctl(&["disable", SERVICE_UNIT])?;
             }
         }
+        "clean" => {
+            clean_leftovers(paths);
+        }
         "install_user" => {
             install_user_unit(paths)?;
         }
@@ -328,6 +329,83 @@ pub fn service_control(action: &str, paths: &GuiPaths) -> Result<Value, String> 
         other => return Err(format!("未知服务操作: {other}")),
     }
     Ok(service_status(paths))
+}
+
+// ---------------------------------------------------------------------------
+// leftover instance cleanup
+// ---------------------------------------------------------------------------
+
+fn proc_pids() -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .collect()
+}
+
+fn owned_by_me(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}"))
+        .map(|metadata| metadata.uid() == unsafe { libc::geteuid() })
+        .unwrap_or(false)
+}
+
+fn daemon_processes() -> Vec<u32> {
+    let current = std::process::id();
+    let mut pids = Vec::new();
+    for pid in proc_pids() {
+        if pid == current || !owned_by_me(pid) {
+            continue;
+        }
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default();
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
+            .unwrap_or_default()
+            .trim_end_matches(" (deleted)")
+            .to_string();
+        if exe == "eweadnd" || name == "eweadnd" {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+/// Stop every leftover daemon of this user and release a stale socket.
+fn clean_leftovers(paths: &GuiPaths) {
+    if systemd_unit_installed() {
+        let _ = systemctl(&["stop", SERVICE_UNIT]);
+    }
+    if probe(&paths.socket) {
+        let _ = shutdown_daemon(&paths.socket);
+    }
+    let pids = daemon_processes();
+    for pid in &pids {
+        unsafe {
+            libc::kill(*pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !daemon_processes().is_empty() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for pid in daemon_processes() {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    if !probe(&paths.socket) && paths.socket.exists() {
+        let _ = std::fs::remove_file(&paths.socket);
+    }
 }
 
 /// Write the systemd user unit, reload, enable and start it.

@@ -149,7 +149,8 @@ export function createSettingsPage() {
             { class: "settings-row-control" },
             serviceButton("启动", "start", !daemonActive),
             serviceButton("重启", "restart", daemonActive),
-            serviceButton("停止", "stop", daemonActive)
+            serviceButton("停止", "stop", daemonActive),
+            serviceButton("清理残留", "clean", true, "结束所有残留的 eweadnd 进程")
           )
         ),
         serviceRow(

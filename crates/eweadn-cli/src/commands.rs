@@ -1250,6 +1250,20 @@ fn daemon(context: &Context, command: DaemonCommand) -> Result<(), CliError> {
                         "eweadn daemon start".to_string()
                     },
                 );
+                let pids = eweadnd_processes();
+                if !pids.is_empty() {
+                    output.warn(&format!(
+                        "检测到残留 eweadnd 进程: {}（运行 `eweadn daemon clean` 清理）",
+                        pids.iter()
+                            .map(|pid| pid.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+                let holders = hidraw_holders();
+                if !holders.is_empty() {
+                    output.warn(&format!("hidraw 被占用: {}", holders.join("；")));
+                }
             }
             Ok(())
         }
@@ -1303,6 +1317,74 @@ fn daemon(context: &Context, command: DaemonCommand) -> Result<(), CliError> {
             }
             wait_for_daemon(&context.socket, Duration::from_secs(8))?;
             context.output.success("守护进程已重启");
+            Ok(())
+        }
+        DaemonCommand::Clean => {
+            let output = &context.output;
+            // 1) stop the systemd unit when installed
+            if systemd_unit_installed() {
+                let _ = run_systemctl(&["stop", SERVICE_UNIT]);
+            }
+            // 2) ask the reachable daemon to shut down cleanly
+            if client::probe(&context.socket) {
+                let _ = client::call_once(&context.socket, "daemon_shutdown", Value::Null);
+            }
+            // 3) terminate leftover eweadnd processes of this user
+            let mut pids = eweadnd_processes();
+            pids.retain(|pid| *pid != std::process::id() as u32);
+            if pids.is_empty() {
+                output.success("没有发现残留的 eweadnd 进程");
+            } else {
+                output.warn(&format!(
+                    "正在结束残留进程: {}",
+                    pids.iter()
+                        .map(|pid| pid.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                for pid in &pids {
+                    unsafe {
+                        libc::kill(*pid as libc::pid_t, libc::SIGTERM);
+                    }
+                }
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < deadline && !eweadnd_processes().is_empty() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let remaining = eweadnd_processes();
+                for pid in &remaining {
+                    unsafe {
+                        libc::kill(*pid as libc::pid_t, libc::SIGKILL);
+                    }
+                }
+                if remaining.is_empty() {
+                    output.success("残留进程已全部结束");
+                } else {
+                    output.warn(&format!(
+                        "仍有进程未退出: {}",
+                        remaining
+                            .iter()
+                            .map(|pid| pid.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            // 4) remove a stale socket file if nothing is listening anymore
+            if !client::probe(&context.socket) && context.socket.exists() {
+                let _ = std::fs::remove_file(&context.socket);
+            }
+            // 5) report device holders that are not eweadnd
+            let holders = hidraw_holders();
+            if !holders.is_empty() {
+                output.warn(&format!(
+                    "仍有其它进程占用 hidraw 设备: {}",
+                    holders.join("；")
+                ));
+            } else {
+                output.success("hidraw 设备已释放");
+            }
+            output.line("现在可以运行 `eweadn daemon start` 或 `systemctl --user start eweadnd` 重新启动驱动");
             Ok(())
         }
         DaemonCommand::Log { lines } => {
@@ -1713,6 +1795,81 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         Some("loginctl enable-linger 可让服务在登录前启动".to_string()),
     ));
 
+    let daemon_pids = eweadnd_processes();
+    let running_pid = hello
+        .as_ref()
+        .and_then(|hello| hello["pid"].as_u64())
+        .map(|pid| pid as u32);
+    let extra_pids: Vec<u32> = daemon_pids
+        .iter()
+        .copied()
+        .filter(|pid| Some(*pid) != running_pid)
+        .collect();
+    if extra_pids.is_empty() {
+        checks.push(DoctorCheck::new(
+            "驱动实例",
+            CheckState::Ok,
+            if daemon_pids.len() <= 1 {
+                format!("{} 个 eweadnd 进程", daemon_pids.len())
+            } else {
+                format!("检测到 {} 个 eweadnd 进程", daemon_pids.len())
+            },
+            None,
+        ));
+    } else {
+        checks.push(DoctorCheck::new(
+            "驱动实例",
+            CheckState::Fail,
+            format!(
+                "发现 {} 个多余的 eweadnd 进程: {}",
+                extra_pids.len(),
+                extra_pids
+                    .iter()
+                    .map(|pid| pid.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Some("运行 `eweadn daemon clean` 结束残留实例后重启服务".to_string()),
+        ));
+    }
+    let holders = hidraw_holders();
+    let holder_conflicts: Vec<&String> = holders
+        .iter()
+        .filter(|line| {
+            // Lines look like "1234 (eweadnd) -> /dev/hidraw3"; ignore our daemons.
+            let pid = line
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u32>().ok());
+            match pid {
+                Some(pid) => !daemon_pids.contains(&pid),
+                None => true,
+            }
+        })
+        .collect();
+    if holder_conflicts.is_empty() {
+        checks.push(DoctorCheck::new(
+            "hidraw 占用",
+            CheckState::Ok,
+            "没有其它进程占用键盘设备".to_string(),
+            None,
+        ));
+    } else {
+        checks.push(DoctorCheck::new(
+            "hidraw 占用",
+            CheckState::Fail,
+            format!(
+                "以下进程占用 hidraw: {}",
+                holder_conflicts
+                    .iter()
+                    .map(|line| line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("；")
+            ),
+            Some("运行 `eweadn daemon clean` 或结束上述进程后重试".to_string()),
+        ));
+    }
+
     if context.output.json {
         let value =
             serde_json::to_value(&checks).map_err(|error| CliError::other(error.to_string()))?;
@@ -1753,6 +1910,82 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         output.success("一切正常，驱动已就绪");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// /proc diagnostics
+// ---------------------------------------------------------------------------
+
+fn proc_pids() -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .collect()
+}
+
+fn process_owned_by_me(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}"))
+        .map(|metadata| metadata.uid() == unsafe { libc::geteuid() })
+        .unwrap_or(false)
+}
+
+fn eweadnd_processes() -> Vec<u32> {
+    let current = std::process::id();
+    let mut pids = Vec::new();
+    for pid in proc_pids() {
+        if pid == current || !process_owned_by_me(pid) {
+            continue;
+        }
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default();
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
+            .unwrap_or_default();
+        let exe = exe.trim_end_matches(" (deleted)").to_string();
+        if exe == "eweadnd" || name == "eweadnd" {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+/// Human readable "pid (comm) -> /dev/hidrawN" lines for current user.
+fn hidraw_holders() -> Vec<String> {
+    let mut lines = Vec::new();
+    for pid in proc_pids() {
+        if !process_owned_by_me(pid) {
+            continue;
+        }
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|text| text.trim().to_string())
+            .unwrap_or_else(|_| "?".to_string());
+        let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Ok(target) = std::fs::read_link(entry.path()) {
+                let target = target.to_string_lossy().to_string();
+                if target.contains("hidraw") {
+                    let line = format!("{pid} ({name}) -> {target}");
+                    if !lines.contains(&line) {
+                        lines.push(line);
+                    }
+                }
+            }
+        }
+    }
+    lines.sort();
+    lines
 }
 
 // ---------------------------------------------------------------------------

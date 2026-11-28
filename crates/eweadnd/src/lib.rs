@@ -16,6 +16,7 @@ pub mod args;
 pub mod daemon;
 pub mod device;
 pub mod http;
+pub mod instance;
 pub mod ipc;
 pub mod runtime;
 pub mod sys;

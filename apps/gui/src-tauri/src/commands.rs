@@ -315,7 +315,18 @@ pub fn service_status(state: State<'_, AppState>) -> Result<Value, String> {
 #[tauri::command]
 pub async fn service_control(state: State<'_, AppState>, action: String) -> Result<Value, String> {
     let status = process::service_control(&action, &state.paths)?;
-    Ok(json!({ "ok": true, "status": status }))
+    let detail = match action.as_str() {
+        "start" => "守护进程已启动",
+        "stop" => "守护进程已停止",
+        "restart" => "守护进程已重启",
+        "enable_autostart" => "已启用开机自启动",
+        "disable_autostart" => "已取消开机自启动",
+        "install_user" => "已安装并启动 systemd 用户服务",
+        "uninstall_user" => "已移除 systemd 用户服务",
+        "clean" => "已清理残留守护进程",
+        other => other,
+    };
+    Ok(json!({ "ok": true, "status": status, "detail": detail }))
 }
 
 /// Start the daemon if needed.

@@ -136,21 +136,46 @@ impl Runtime {
                         | HidError::NodeMissing { .. }
                         | HidError::PermissionDenied { .. }
                 );
-                let detail = match error.hint() {
+                let mut detail = match error.hint() {
                     Some(hint) => format!("{error}；{hint}"),
                     None => error.to_string(),
                 };
-                self.daemon.update_device(|device| {
+                if matches!(error, HidError::Busy { .. }) {
+                    // Another process holds the device flock.  Name the holder
+                    // instead of leaving the user with a generic error.
+                    let holders = crate::device::find_hidraw_holders(Some(std::process::id()));
+                    if !holders.is_empty() {
+                        detail.push_str("；占用设备的进程: ");
+                        detail.push_str(&crate::device::describe_hidraw_holders(&holders));
+                    }
+                    let daemons = crate::device::find_daemon_processes(Some(std::process::id()));
+                    if !daemons.is_empty() {
+                        detail.push_str("；其它 eweadnd 进程: ");
+                        detail.push_str(
+                            &daemons
+                                .iter()
+                                .map(|(pid, name)| format!("{pid}({name})"))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        );
+                    }
+                    detail.push_str("；可运行 `eweadn daemon clean` 清理残留实例");
+                }
+                let detail_for_state = detail.clone();
+                let changed = self.daemon.update_device(move |device| {
                     device.state = if disconnected {
                         DeviceState::Disconnected
                     } else {
                         DeviceState::Error
                     };
-                    device.detail = crate::device::short_detail(detail.clone());
-                    device.last_error = Some(detail);
+                    device.detail = crate::device::short_detail(detail_for_state.clone());
+                    device.last_error = Some(detail_for_state);
                     device.info = None;
                     device.hardware = None;
                 });
+                if changed {
+                    tracing::warn!(detail = %detail, "无法打开键盘设备");
+                }
                 return;
             }
         };

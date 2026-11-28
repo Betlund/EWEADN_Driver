@@ -4,8 +4,21 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `eweadn daemon clean`：结束所有残留 `eweadnd` 进程、清理失效 socket，并报告
+  仍占用 hidraw 的其它进程；GUI 设置页同步新增「清理残留」按钮。
+- 守护进程单实例锁（`<socket>.lock` flock）：第二个实例在打开键盘前即失败并
+  报告持有者 PID；设备被 flock 占用时会扫描 `/proc` 列出占用进程。
+- `eweadn doctor` 新增「驱动实例」「hidraw 占用」检查项。
+
 ### 修复
 
+- 键盘已插好却显示「未检测到设备/设备异常」：此前设备被另一个 eweadnd 实例
+  flock 独占时只显示笼统错误；现在会明确列出占用者 PID，并可用
+  `eweadn daemon clean` 一键恢复。
+- GUI 在 systemd 用户单元已安装时不再于启动超时后额外 spawn 一个普通进程，
+  避免出现两个守护进程争抢设备。
 - GUI 在灯效 / 性能 / 按键映射页自动保存方案时报
   `invalid args 'patch' for command 'profile_update'`：前端与 mock 后端把
   方案字段平铺传入，而 Tauri 命令按 `docs/ui-contract.md` 约定需要
