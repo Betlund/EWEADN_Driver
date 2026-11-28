@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=EWEADN X87 控制中心
+Name[en]=EWEADN X87 Control Center
+GenericName=Keyboard Driver
+Comment=配置前行者 X87 键盘的按键方案、灯效与性能
+Comment[en]=Configure keymaps, lighting and performance of the EWEADN X87 keyboard
+Exec=eweadn-gui
+Icon=eweadn
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=keyboard;eweadn;x87;driver;hid;
+StartupNotify=true
+StartupWMClass=eweadn-gui

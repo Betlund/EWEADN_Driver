@@ -1,0 +1,25 @@
+# Installed by install.sh as a systemd --user service.
+# Template: @EXECSTART@ is substituted with the absolute daemon path.
+[Unit]
+Description=EWEADN X87 keyboard driver daemon
+Documentation=https://github.com/eweadn-linux/eweadn-driver
+
+[Service]
+Type=notify
+ExecStart=@EXECSTART@
+Restart=on-failure
+RestartSec=2
+Environment=EWEADN_LOG=info
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RuntimeDirectory=eweadn
+RuntimeDirectoryMode=0700
+ReadWritePaths=-%h/.config/eweadn -%h/.local/state/eweadn %t/eweadn
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=default.target

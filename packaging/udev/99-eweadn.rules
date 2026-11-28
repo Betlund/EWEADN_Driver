@@ -1,0 +1,19 @@
+# EWEADN X87 keyboard (0c45:8006 wired, 0c45:fefe 2.4G receiver)
+# The driver talks to the HID configuration interface through /dev/hidrawN.
+#
+# The udev rule grants the active seat user access via systemd-logind's uaccess
+# ACL, adds a dedicated "eweadn" group (for boot / linger setups) and creates a
+# stable symlink for the vendor interface.
+
+ACTION!="add|change", GOTO="eweadn_end"
+SUBSYSTEM!="hidraw", GOTO="eweadn_end"
+
+# Wired classic X87: interface #2 is the vendor configuration channel.
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", ATTRS{bInterfaceNumber}=="02", SYMLINK+="eweadn-hidraw"
+
+# 2.4G receiver: the vendor channel is the only configuration interface exposed.
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="fefe", MODE="0660", GROUP="eweadn", TAG+="uaccess"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="fefe", SYMLINK+="eweadn-hidraw"
+
+LABEL="eweadn_end"

@@ -1,0 +1,24 @@
+# build artifacts
+/target
+/**/target
+.cargo-home/
+
+# local development / verification scratch directories
+.scratch-probe/
+.e2e-run/
+.home/
+.install-test/
+.runtime/
+.config/
+.gui-shots/
+apps/gui/ui/.preview/
+__pycache__/
+node_modules/
+
+# logs and local env
+*.log
+.env
+.artifacts/
+.e2e/
+.directory
+apps/gui/src-tauri/gen/

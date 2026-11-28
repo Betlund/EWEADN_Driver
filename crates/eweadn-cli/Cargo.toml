@@ -1,0 +1,21 @@
+[package]
+name = "eweadn-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command line client for the EWEADN X87 Linux driver"
+
+[[bin]]
+name = "eweadn"
+path = "src/main.rs"
+
+[dependencies]
+eweadn-proto = { workspace = true }
+eweadn-hid = { workspace = true }
+eweadn-config = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+libc = { workspace = true }
+clap = { workspace = true }

@@ -1,0 +1,17 @@
+[package]
+name = "eweadn-hid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "hidraw transport, sysfs discovery and firmware mock for EWEADN X87 keyboards"
+
+[dependencies]
+eweadn-proto = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+libc = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

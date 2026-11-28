@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="EWEADN X87 Linux 键盘驱动控制面板" />
+    <title>EWEADN X87 · 控制中心</title>
+    <script>
+      // Set the theme before first paint to avoid a flash. URL override first,
+      // then the system preference (matches the settings "auto" default).
+      (function () {
+        try {
+          var param = new URLSearchParams(location.search).get("theme");
+          var dark =
+            param === "dark" ||
+            (param !== "light" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        } catch (error) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/layout.css" />
+    <link rel="stylesheet" href="css/components.css" />
+    <link rel="stylesheet" href="css/pages.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+    <div class="app-shell" id="app">
+      <aside class="sidebar" id="sidebar" aria-label="主导航"></aside>
+      <div class="workspace">
+        <header class="topbar" id="topbar"></header>
+        <main class="main" id="main" tabindex="-1"></main>
+      </div>
+    </div>
+    <div id="overlay-root"></div>
+    <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+    <noscript>
+      <div style="padding: 32px; font-family: sans-serif">
+        此控制面板需要启用 JavaScript。
+      </div>
+    </noscript>
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

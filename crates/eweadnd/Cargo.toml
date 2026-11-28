@@ -1,0 +1,30 @@
+[package]
+name = "eweadnd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Background daemon for the EWEADN X87 Linux driver"
+
+[lib]
+name = "eweadnd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "eweadnd"
+path = "src/main.rs"
+
+[dependencies]
+eweadn-proto = { workspace = true }
+eweadn-hid = { workspace = true }
+eweadn-config = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+libc = { workspace = true }
+clap = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
