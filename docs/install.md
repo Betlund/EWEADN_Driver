@@ -90,14 +90,17 @@ udev 规则、用户组、配置文件权限、systemd 服务与开机自启动�
 配置协议。udev 规则对 VID:PID 为 `0c45:8006` / `0c45:fefe` 的 hidraw 节点：
 
 ```udev
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", ATTRS{bInterfaceNumber}=="02", SYMLINK+="eweadn-hidraw"
+ENV{HID_ID}=="0003:00000C45:00008006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
+ENV{HID_ID}=="0003:00000C45:0000FEFE", MODE="0660", GROUP="eweadn", TAG+="uaccess"
+ENV{HID_ID}=="0003:00000C45:00008006", ENV{HID_PHYS}=="*/input2", SYMLINK+="eweadn-hidraw"
 ```
 
 - `TAG+="uaccess"`：systemd-logind 给当前活动会话用户加 ACL，桌面登录后即可用；
 - `GROUP="eweadn"`：给「登录前启动」（linger）或没有 uaccess 的场景兜底；
-- `SYMLINK`：给厂商接口创建稳定链接 `/dev/eweadn-hidraw`（驱动仍会用 sysfs 校验，
-  不依赖链接存在）。
+- `SYMLINK`：给有线型号的厂商接口（HID 接口 #2，`HID_PHYS` 以 `/input2` 结尾）
+  创建稳定链接 `/dev/eweadn-hidraw`。2.4G 接收器的接口布局可能不同，不保证该链接；
+  驱动始终用 sysfs 的 usage page `0xff68:0x61` 校验并回退到 `/dev/hidrawN`，
+  **不依赖链接存在**，缺少链接只是少一个调试便利，不影响功能。
 
 驱动以普通用户身份运行，不需要 root；守护进程内部用 `flock(LOCK_EX)` 独占设备。
 
@@ -169,6 +172,7 @@ sudo ./uninstall.sh --system   # 删除 udev 规则（组保留，可手动 grou
 | 现象 | 原因 / 处理 |
 | --- | --- |
 | `未找到 EWEADN X87 键盘` | 键盘未插好；2.4G 接收器未配对；`sysfs` 被其它驱动占用。用 `eweadn discover` 看是否枚举出厂商接口（usage=`ff68:61`）。 |
+| `doctor` 提示「稳定链接 /dev/eweadn-hidraw 不存在」 | 仅影响调试便利，驱动仍可工作；重新执行系统部分安装并触发 udev 即可：`./install.sh --system`（root），或 `udevadm trigger --subsystem-match=hidraw`。 |
 | 设备发现成功但 `/dev/hidrawN` 不存在 | hidraw 内核模块缺失或 udev 未创建设备节点。`sudo modprobe hidraw`、`udevadm trigger`，再检查 `ls /dev/hidraw*`。 |
 | `权限不足` | 未安装 udev 规则或未重新登录；`sudo ./install.sh --system` 后重新登录；确保 `id -nG` 含 `eweadn`。 |
 | `设备已被其他进程独占` / 键盘已插好但显示「未检测到设备」或「设备异常」 | 另一个进程（最常见是残留的旧 `eweadnd` 实例）持有 `/dev/hidrawN` 的 flock。驱动会扫描 `/proc` 并在设备详情里列出占用者 PID；运行 `eweadn daemon clean` 结束所有残留实例，再 `eweadn daemon start`（或 `systemctl --user restart eweadnd`）。守护进程另有 `<socket>.lock` 单实例锁，正常情况下不会出现两个实例。 |

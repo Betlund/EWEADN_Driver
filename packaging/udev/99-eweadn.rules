@@ -3,17 +3,24 @@
 #
 # The udev rule grants the active seat user access via systemd-logind's uaccess
 # ACL, adds a dedicated "eweadn" group (for boot / linger setups) and creates a
-# stable symlink for the vendor interface.
+# stable symlink for the wired vendor interface.
+#
+# Matching is based on the HID uevent properties (HID_ID / HID_PHYS) instead of
+# ATTRS{bInterfaceNumber}: a rule cannot match an interface attribute after it
+# has already matched a USB-device attribute, so the ATTRS variant silently
+# never created the symlink.
 
 ACTION!="add|change", GOTO="eweadn_end"
 SUBSYSTEM!="hidraw", GOTO="eweadn_end"
 
-# Wired classic X87: interface #2 is the vendor configuration channel.
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006", ATTRS{bInterfaceNumber}=="02", SYMLINK+="eweadn-hidraw"
+# HID_ID = bus:vendor:product (uppercase hex, as exported by the kernel).
+ENV{HID_ID}=="0003:00000C45:00008006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
+ENV{HID_ID}=="0003:00000C45:0000FEFE", MODE="0660", GROUP="eweadn", TAG+="uaccess"
 
-# 2.4G receiver: the vendor channel is the only configuration interface exposed.
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="fefe", MODE="0660", GROUP="eweadn", TAG+="uaccess"
-ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="fefe", SYMLINK+="eweadn-hidraw"
+# Stable symlink for the wired vendor configuration interface (USB interface #2,
+# HID_PHYS ends with "/input2").  2.4G receivers may expose a different
+# interface layout; the driver discovers the vendor interface via sysfs usage
+# page 0xff68:0x61 and falls back to /dev/hidrawN, so no link is required there.
+ENV{HID_ID}=="0003:00000C45:00008006", ENV{HID_PHYS}=="*/input2", SYMLINK+="eweadn-hidraw"
 
 LABEL="eweadn_end"

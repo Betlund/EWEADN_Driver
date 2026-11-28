@@ -1619,6 +1619,46 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         ));
     }
 
+    if running {
+        if let Ok(status) = client::call_once(&socket, "status", Value::Null) {
+            let device = &status["device"];
+            let state = device["state"].as_str().unwrap_or("unknown");
+            let detail = device["detail"].as_str().unwrap_or("");
+            let node = device["node"].as_str().unwrap_or("-");
+            match state {
+                "ready" => {
+                    let firmware = device["info"]["firmware_version"].as_str().unwrap_or("?");
+                    let model = device["info"]["model"].as_str().unwrap_or("EWEADN X87");
+                    checks.push(DoctorCheck::new(
+                        "设备连接",
+                        CheckState::Ok,
+                        format!("{model} · 固件 {firmware} · {node}"),
+                        None,
+                    ));
+                }
+                "error" => checks.push(DoctorCheck::new(
+                    "设备连接",
+                    CheckState::Fail,
+                    detail.to_string(),
+                    Some(
+                        "运行 `eweadn daemon clean` 后重启服务；仍失败请查看 `eweadn daemon log`"
+                            .to_string(),
+                    ),
+                )),
+                _ => checks.push(DoctorCheck::new(
+                    "设备连接",
+                    CheckState::Warn,
+                    if detail.is_empty() {
+                        state.to_string()
+                    } else {
+                        format!("{state}: {detail}")
+                    },
+                    Some("插好键盘，并确认 udev 权限规则已生效".to_string()),
+                )),
+            }
+        }
+    }
+
     let devices = eweadn_hid::discover();
     if devices.is_empty() {
         checks.push(DoctorCheck::new(
@@ -1672,7 +1712,11 @@ fn doctor(context: &Context) -> Result<(), CliError> {
                     Some(path) => path.display().to_string(),
                     None => "/dev/eweadn-hidraw 不存在".to_string(),
                 },
-                Some("安装 udev 规则后出现".to_string()),
+                Some(
+                    "运行 `./install.sh --system`（需要 root）重新加载 udev 规则，或执行 \
+                     `udevadm trigger --subsystem-match=hidraw`；该链接仅方便调试，驱动不依赖它"
+                        .to_string(),
+                ),
             ));
         }
     }

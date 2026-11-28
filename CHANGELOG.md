@@ -10,7 +10,14 @@
   仍占用 hidraw 的其它进程；GUI 设置页同步新增「清理残留」按钮。
 - 守护进程单实例锁（`<socket>.lock` flock）：第二个实例在打开键盘前即失败并
   报告持有者 PID；设备被 flock 占用时会扫描 `/proc` 列出占用进程。
-- `eweadn doctor` 新增「驱动实例」「hidraw 占用」检查项。
+- `eweadn doctor` 新增「驱动实例」「hidraw 占用」检查项；「设备连接」现在会直接
+  显示守护进程是否已成功读到键盘（型号 / 固件 / 节点），不再只看 `/sys` 是否存在。
+
+### 修复
+
+- 修复 udev 规则匹配：`ATTRS{bInterfaceNumber}` 写在厂商属性之后永远无法匹配，导致
+  `/dev/eweadn-hidraw` 稳定链接不生成；改用 `ENV{HID_ID}` / `ENV{HID_PHYS}` 匹配
+  （已在真机 HID 描述符上用 `udevadm test` 验证）。
 
 ### 修复
 
