@@ -51,11 +51,12 @@ mock/actions.json       由 scripts/sync-ui-mock.sh 同步的动作数据（勿�
 
 ## 自检脚本
 
-`.preview/verify.mjs` 会启动一个独立的 Headless Chrome（固定端口 19661，避免与
-桌面端调试端口冲突），逐页截图并收集 `Runtime.exceptionThrown` / console 错误：
+`scripts/ui-verify.mjs` 会启动一个独立的 Headless Chrome（固定端口 19661，避免与
+桌面端调试端口冲突），逐页截图并收集 `Runtime.exceptionThrown` / console 错误。
+需要先按上面的方式启动 8811 端口的静态服务器：
 
 ```bash
-node .preview/verify.mjs      # 截图输出到 .preview/shots/
+node ../../../scripts/ui-verify.mjs   # 截图输出到 .preview/shots/
 ```
 
 `.preview/` 目录已在 `.gitignore` 中，仅用于本地验收。

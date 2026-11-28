@@ -487,15 +487,22 @@ const commands = {
     return clone(profile);
   },
 
-  async profile_update({ id, name, description, color, keys, led: ledPatch, performance } = {}) {
+  async profile_update({ id, patch, name, description, color, keys, led: ledPatch, performance } = {}) {
     requireDaemon();
     const profile = findProfile(id);
-    if (name !== undefined) profile.name = name;
-    if (description !== undefined) profile.description = description;
-    if (color !== undefined) profile.color = color;
-    if (keys !== undefined) profile.keys = clone(keys);
-    if (ledPatch !== undefined) profile.led = clone(ledPatch);
-    if (performance !== undefined) profile.performance = clone(performance);
+    // Accept both the contract shape `{id, patch: {...}}` and the flat shape
+    // `{id, led: ...}` so browser preview and Tauri builds behave identically.
+    const merged = { ...(patch && typeof patch === "object" ? patch : {}) };
+    const flat = { name, description, color, keys, led: ledPatch, performance };
+    for (const [field, value] of Object.entries(flat)) {
+      if (value !== undefined) merged[field] = value;
+    }
+    if (merged.name !== undefined) profile.name = merged.name;
+    if (merged.description !== undefined) profile.description = merged.description;
+    if (merged.color !== undefined) profile.color = merged.color;
+    if (merged.keys !== undefined) profile.keys = clone(merged.keys);
+    if (merged.led !== undefined) profile.led = clone(merged.led);
+    if (merged.performance !== undefined) profile.performance = clone(merged.performance);
     profile.updated_at_ms = now();
     emitSnapshot();
     return clone(profile);

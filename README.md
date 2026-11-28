@@ -251,8 +251,8 @@ CARGO_HOME=$PWD/.cargo-home cargo test --workspace
 cd apps/gui/ui && python3 -m http.server 8811 --bind 127.0.0.1
 # http://127.0.0.1:8811/index.html?theme=dark&page=overview
 
-# 前端截图与交互验收
-node apps/gui/ui/.preview/verify.mjs
+# 前端截图与交互验收（需先启动 apps/gui/ui 的静态服务器）
+node scripts/ui-verify.mjs
 ```
 
 代码结构：

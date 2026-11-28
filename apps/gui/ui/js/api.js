@@ -49,7 +49,7 @@ export const api = {
   catalog: () => invoke("catalog"),
   profileGet: (id) => invoke("profile_get", { id }),
   profileCreate: (args = {}) => invoke("profile_create", args),
-  profileUpdate: (args) => invoke("profile_update", args),
+  profileUpdate: ({ id, ...patch }) => invoke("profile_update", { id, patch }),
   profileDelete: (id) => invoke("profile_delete", { id }),
   profileActivate: (id) => invoke("profile_activate", { id }),
   profileExport: (id) => invoke("profile_export", { id }),

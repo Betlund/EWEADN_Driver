@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [Unreleased]
+
+### 修复
+
+- GUI 在灯效 / 性能 / 按键映射页自动保存方案时报
+  `invalid args 'patch' for command 'profile_update'`：前端与 mock 后端把
+  方案字段平铺传入，而 Tauri 命令按 `docs/ui-contract.md` 约定需要
+  `{ id, patch }`。现在 `api.profileUpdate` 统一转换为嵌套 `patch`，
+  mock 后端同时兼容两种形态；已在真实 Tauri 窗口中回归验证
+  （切换游戏方案灯效、改回报率、保存后写入键盘）。
+- 前端截图/交互验收脚本移入 `scripts/ui-verify.mjs`（此前位于被忽略的
+  `.preview/` 目录），便于在仓库内复现验证。
+
 ## [0.1.0] - 2026-11-28
 
 首个公开版本。基于对前行者（EWEADN）X87 经典版（华奋达 `huafenda87` 方案，
