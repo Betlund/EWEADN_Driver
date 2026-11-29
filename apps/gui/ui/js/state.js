@@ -17,8 +17,13 @@ export const store = {
   appInfo: null,
   error: null,
   ready: false,
+  // Selection is a purely local "which profile am I looking at" concept.
+  // active_profile_id still means "what is written to the keyboard"; only the
+  // explicit apply action changes it.
+  selectedProfileId: null,
   dirty: false,
   dirtyProfileId: null,
+  dirtyProfiles: new Set(),
   activities: [],
 };
 
@@ -40,6 +45,51 @@ function emit(event) {
 export function activeProfile(snapshot = store.snapshot) {
   if (!snapshot) return null;
   return snapshot.profiles.find((p) => p.active) || snapshot.profiles.find((p) => p.id === snapshot.active_profile_id) || null;
+}
+
+/** Profile currently open in the editor pages (falls back to the applied one). */
+export function selectedProfile(snapshot = store.snapshot) {
+  if (!snapshot) return null;
+  const id = store.selectedProfileId;
+  if (id) {
+    const hit = snapshot.profiles.find((profile) => profile.id === id);
+    if (hit) return hit;
+  }
+  return activeProfile(snapshot);
+}
+
+/** Select a profile for viewing/editing without touching the keyboard. */
+export function selectProfile(id) {
+  const snapshot = store.snapshot;
+  if (!snapshot || !snapshot.profiles.some((profile) => profile.id === id)) return;
+  if (store.selectedProfileId === id) return;
+  store.selectedProfileId = id;
+  refreshDirtyView();
+  emit({ type: "selection", id, profile: selectedProfile() });
+  emit({ type: "dirty", dirty: store.dirty, profileId: store.dirtyProfileId });
+}
+
+/** Whether the selected profile still has to be written to the keyboard. */
+export function profileNeedsApply(id = store.selectedProfileId) {
+  const snapshot = store.snapshot;
+  if (!snapshot) return false;
+  const target = id || snapshot.active_profile_id;
+  if (!target) return false;
+  return store.dirtyProfiles.has(target) || target !== snapshot.active_profile_id;
+}
+
+function refreshDirtyView() {
+  const snapshot = store.snapshot;
+  if (!snapshot) {
+    store.dirty = false;
+    store.dirtyProfileId = null;
+    return;
+  }
+  const selected = selectedProfile(snapshot);
+  const id = selected?.id || null;
+  if (id) store.selectedProfileId = id;
+  store.dirty = id ? store.dirtyProfiles.has(id) : false;
+  store.dirtyProfileId = store.dirty ? id : null;
 }
 
 export function profileById(id, snapshot = store.snapshot) {
@@ -156,7 +206,7 @@ function diffActivities(prev, next) {
     events.push({
       icon: "profiles",
       tone: "accent",
-      text: `已切换到方案「${active.name}」${prevActive ? `（原「${prevActive.name}」）` : ""}`,
+      text: `键盘方案已切换为「${active.name}」${prevActive ? `（原「${prevActive.name}」）` : ""}`,
       at: now,
     });
   }
@@ -196,12 +246,18 @@ function diffActivities(prev, next) {
 }
 
 export function setDirty(dirty, profileId = null) {
-  const nextDirty = Boolean(dirty);
-  const nextId = nextDirty ? profileId || store.snapshot?.active_profile_id || null : null;
-  if (store.dirty === nextDirty && store.dirtyProfileId === nextId) return;
-  store.dirty = nextDirty;
-  store.dirtyProfileId = nextId;
-  emit({ type: "dirty", dirty: store.dirty, profileId: store.dirtyProfileId });
+  const target =
+    profileId || store.selectedProfileId || store.snapshot?.active_profile_id || null;
+  if (!target) return;
+  if (dirty) store.dirtyProfiles.add(target);
+  else store.dirtyProfiles.delete(target);
+  refreshDirtyView();
+  emit({
+    type: "dirty",
+    dirty: store.dirty,
+    profileId: target,
+    needsApply: profileNeedsApply(store.selectedProfileId),
+  });
 }
 
 function applySnapshot(snapshot) {
@@ -210,8 +266,16 @@ function applySnapshot(snapshot) {
   if (prev) diffActivities(prev, snapshot);
   // A successful activation means the keyboard matches the profile again.
   if (snapshot.apply?.state === "success" && snapshot.apply.profile_id === snapshot.active_profile_id) {
-    if (store.dirty) setDirty(false);
+    store.dirtyProfiles.delete(snapshot.apply.profile_id);
   }
+  if (
+    !store.selectedProfileId ||
+    !snapshot.profiles.some((profile) => profile.id === store.selectedProfileId)
+  ) {
+    store.selectedProfileId =
+      snapshot.active_profile_id || snapshot.profiles[0]?.id || null;
+  }
+  refreshDirtyView();
   emit({ type: "snapshot", snapshot, prev });
 }
 
@@ -223,6 +287,9 @@ export async function initStore() {
     store.appInfo = appInfo;
     seedActivities(snapshot, appInfo);
     store.snapshot = snapshot;
+    store.selectedProfileId =
+      snapshot.active_profile_id || snapshot.profiles[0]?.id || null;
+    refreshDirtyView();
     store.ready = true;
     emit({ type: "ready", snapshot, catalog, appInfo });
     emit({ type: "snapshot", snapshot, prev: null });

@@ -4,7 +4,7 @@
  */
 
 import { api } from "../api.js";
-import { activeProfile, refreshSnapshot, setDirty, store } from "../state.js";
+import { refreshSnapshot, selectedProfile, setDirty, store } from "../state.js";
 import { confirmDialog, h, isOverlayOpen, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { levelPicker, segmented, toggleSwitch } from "../components.js";
@@ -42,6 +42,7 @@ export function createPerformancePage() {
     return JSON.stringify([
       snapshot.daemon?.running,
       snapshot.active_profile_id,
+      store.selectedProfileId,
       snapshot.device?.state,
       snapshot.profiles.length,
     ]);
@@ -197,10 +198,12 @@ export function createPerformancePage() {
       applyBtn.innerHTML = "";
       applyBtn.append(h("span", { class: "spinner" }), h("span", { text: "正在写入…" }));
       try {
+        // Persist the draft, then apply the whole selected profile so that
+        // keymap / lighting / performance on the keyboard stay consistent.
         await api.profileUpdate({ id: profile.id, performance: clone(draft) });
-        setDirty(true, profile.id);
-        await api.deviceSetGameMode(clone(draft));
-        toast("success", "性能配置已写入键盘");
+        const result = await api.profileActivate(profile.id);
+        if (result?.reason) toast("info", result.reason);
+        else toast("success", `已把「${profile.name}」写入键盘`);
         await refreshSnapshot();
       } catch (err) {
         toast("error", errorText(err));
@@ -223,7 +226,7 @@ export function createPerformancePage() {
           "div",
           {},
           h("div", { class: "card-title", text: "性能与连接" }),
-          h("div", { class: "card-sub", text: `当前方案「${profile.name}」· ${rateLabel() || "—"} Hz` })
+          h("div", { class: "card-sub", text: `正在编辑「${profile.name}」· ${rateLabel() || "—"} Hz` })
         ),
         h("span", { class: "chip chip--outline", text: "GAME MODE" })
       ),
@@ -232,7 +235,7 @@ export function createPerformancePage() {
 
     const summaryRows = [
       ["键盘", connected() ? `${store.snapshot.device.info?.model || "EWEADN X87"} · 已连接` : "未连接", "keyboard"],
-      ["当前方案", profile.name, "profiles"],
+      ["编辑方案", profile.name, "profiles"],
       ["回报率", rateLabel() ? `${rateLabel()} Hz` : "—", "wave"],
       ["上次应用", store.snapshot.apply?.last_applied_at_ms ? `${relativeTime(store.snapshot.apply.last_applied_at_ms)} · ${formatDuration(store.snapshot.apply.last_duration_ms || 0)}` : "尚未应用", "clock"],
     ];
@@ -310,7 +313,7 @@ export function createPerformancePage() {
   }
 
   async function reload() {
-    const active = activeProfile();
+    const active = selectedProfile();
     if (!active) {
       renderDaemonDown();
       return;

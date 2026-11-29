@@ -32,7 +32,7 @@ css/layout.css          侧栏 / 顶栏 / 内容网格 / 响应式
 css/components.css      键帽、灯效预览动画、dialog/drawer/toast
 css/pages.css           六个页面的版式
 js/api.js               invoke/listen 边界，缺失 Tauri 时加载 mock
-js/state.js             快照存储、diff 活动流、未应用标记
+js/state.js             快照存储、选中方案与应用状态、diff 活动流、未应用标记
 js/dom.js               h() 元素工厂、toast、焦点陷阱、剪贴板
 js/icons.js             内联 SVG 图标集
 js/format.js            时间/数值/颜色格式化

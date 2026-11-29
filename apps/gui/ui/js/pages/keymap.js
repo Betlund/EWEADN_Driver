@@ -4,7 +4,7 @@
  */
 
 import { api } from "../api.js";
-import { activeProfile, setDirty, store } from "../state.js";
+import { selectedProfile, setDirty, store } from "../state.js";
 import { confirmDialog, h, isOverlayOpen, openDrawer, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { createKeyboardBoard } from "../board.js";
@@ -132,10 +132,10 @@ export function createKeymapPage() {
       h(
         "div",
         { class: "page-toolbar-text" },
-        h("div", { class: "page-toolbar-title" }, `当前方案 · ${profile.name}`),
+        h("div", { class: "page-toolbar-title" }, `正在编辑 · ${profile.name}`),
         h("div", {
           class: "page-toolbar-sub",
-          text: "点击按键打开编辑器，修改会自动保存到方案；点击右上角「应用到键盘」写入设备。",
+          text: "点击按键打开编辑器，修改只保存到方案；确认后点右上角「应用到键盘」写入设备。",
         })
       ),
       h(
@@ -621,7 +621,7 @@ export function createKeymapPage() {
   }
 
   async function load() {
-    const active = activeProfile();
+    const active = selectedProfile();
     if (!active) {
       renderDaemonDown();
       return;
@@ -661,7 +661,12 @@ export function createKeymapPage() {
   }
 
   function pageSignature(snapshot) {
-    return JSON.stringify([snapshot.daemon?.running, snapshot.active_profile_id, snapshot.device?.state]);
+    return JSON.stringify([
+      snapshot.daemon?.running,
+      snapshot.active_profile_id,
+      store.selectedProfileId,
+      snapshot.device?.state,
+    ]);
   }
 
   return {

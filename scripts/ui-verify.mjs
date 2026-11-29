@@ -391,6 +391,51 @@ async function main() {
   const { errors: menuErrors, failed: menuFailed } = cdp.takeErrors();
   record("interaction:profile-menu", { menuItems, errors: menuErrors, failed: menuFailed });
 
+  // --- selection must NOT write the keyboard; apply must ------------------
+  const nameBefore = await cdp.evaluate(
+    "document.querySelector('.profile-switch-name')?.textContent || ''"
+  );
+  await cdp.evaluate(`(() => {
+    const items = [...document.querySelectorAll('.profile-menu-item')];
+    const target = items.find((item) => item.textContent.includes('CS模式'));
+    target?.click();
+    return Boolean(target);
+  })()`);
+  await sleep(900);
+  const nameAfterSelect = await cdp.evaluate(
+    "document.querySelector('.profile-switch-name')?.textContent || ''"
+  );
+  const dirtyAfterSelect = await cdp.evaluate(
+    "!document.querySelector('.dirty-chip').classList.contains('hidden')"
+  );
+  const stillOldOnKeyboard = await cdp.evaluate(
+    "document.body.innerText.includes('键盘当前仍是「默认方案」')"
+  );
+  await cdp.screenshot("profile-select-dark");
+  await cdp.click(".apply-btn");
+  await sleep(1400);
+  const dirtyAfterApply = await cdp.evaluate(
+    "!document.querySelector('.dirty-chip').classList.contains('hidden')"
+  );
+  const writtenAfterApply = await cdp.evaluate(
+    "document.body.innerText.includes('已写入键盘')"
+  );
+  const nameAfterApply = await cdp.evaluate(
+    "document.querySelector('.profile-switch-name')?.textContent || ''"
+  );
+  const { errors: selectErrors, failed: selectFailed } = cdp.takeErrors();
+  record("interaction:select-apply", {
+    nameBefore,
+    nameAfterSelect,
+    dirtyAfterSelect,
+    stillOldOnKeyboard,
+    nameAfterApply,
+    dirtyAfterApply,
+    writtenAfterApply,
+    errors: selectErrors,
+    failed: selectFailed,
+  });
+
   await cdp.send("Target.closeTarget", { targetId: target.id }).catch(() => {});
   await sleep(300);
   chrome.kill("SIGKILL");

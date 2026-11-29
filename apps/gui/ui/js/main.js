@@ -4,7 +4,17 @@
  */
 
 import { ensureBackend, api, isMock } from "./api.js";
-import { activeProfile, initStore, receiveSnapshot, refreshSnapshot, store, subscribe } from "./state.js";
+import {
+  activeProfile,
+  initStore,
+  profileNeedsApply,
+  receiveSnapshot,
+  refreshSnapshot,
+  selectProfile,
+  selectedProfile,
+  store,
+  subscribe,
+} from "./state.js";
 import { listen } from "./api.js";
 import { installAppContext } from "./app.js";
 import {
@@ -205,7 +215,7 @@ function buildTopbar() {
     type: "button",
     "aria-haspopup": "menu",
     "aria-expanded": "false",
-    title: "快速切换方案",
+    title: "选择配置方案（点击「应用到键盘」后写入）",
     onClick: (event) => {
       event.stopPropagation();
       toggleProfileMenu(!refs.profileMenu);
@@ -216,16 +226,16 @@ function buildTopbar() {
   refs.dirtyChip = h("button", {
     class: "dirty-chip hidden",
     type: "button",
-    "aria-label": "方案有未应用的修改，点击应用到键盘",
-    title: "方案已保存，但尚未写入键盘",
-    onClick: () => applyActiveProfile(),
+    "aria-label": "所选方案尚未写入键盘，点击应用",
+    title: "所选方案尚未写入键盘",
+    onClick: () => applySelectedProfile(),
   }, h("span", { class: "dot" }), h("span", { text: "未应用" }));
 
   refs.applyBtn = h("button", {
     class: "btn btn-primary apply-btn",
     type: "button",
-    title: "将当前方案写入键盘",
-    onClick: () => applyActiveProfile(),
+    title: "将所选方案写入键盘",
+    onClick: () => applySelectedProfile(),
   }, icon("send", { size: 14 }), h("span", { class: "apply-label", text: "应用到键盘" }));
 
   refs.connPill = h("button", {
@@ -262,31 +272,40 @@ function updateTopbar() {
   if (!refs.title) return;
   const snapshot = store.snapshot;
   const active = activeProfile();
+  const selected = selectedProfile();
   const device = snapshot?.device;
+  const needsApply = Boolean(selected && profileNeedsApply(selected.id));
 
-  // profile switcher
+  // profile switcher shows the profile currently being viewed/edited
   if (refs.profileButton) {
     refs.profileButton.replaceChildren(
-      h("span", { class: "profile-dot", style: { background: active?.color || "var(--accent)" } }),
-      h("span", { class: "profile-switch-name", text: active?.name || "无方案" }),
+      h("span", { class: "profile-dot", style: { background: selected?.color || "var(--accent)" } }),
+      h("span", { class: "profile-switch-name", text: selected?.name || "无方案" }),
       icon("chevron-down", { size: 13 })
     );
+    refs.profileButton.title =
+      selected && active && selected.id !== active.id
+        ? `正在查看「${selected.name}」；键盘当前为「${active.name}」`
+        : "选择配置方案（点击「应用到键盘」后写入）";
   }
 
-  // dirty chip
-  refs.dirtyChip?.classList.toggle("hidden", !store.dirty);
+  // dirty chip = selection differs from what is on the keyboard / unsaved edits
+  refs.dirtyChip?.classList.toggle("hidden", !needsApply);
+  if (refs.dirtyChip && needsApply && selected) {
+    refs.dirtyChip.title = `「${selected.name}」尚未写入键盘，点击应用`;
+  }
 
   // apply button
   const applying = snapshot?.apply?.state === "applying";
   const ready = device?.state === "ready";
   const daemonUp = Boolean(snapshot?.daemon?.running);
   if (refs.applyBtn) {
-    refs.applyBtn.disabled = applyInFlight || applying || !daemonUp || !ready || !active;
+    refs.applyBtn.disabled = applyInFlight || applying || !daemonUp || !ready || !selected;
     refs.applyBtn.title = !daemonUp
       ? "守护进程未运行"
       : !ready
         ? "键盘未连接，无法写入配置"
-        : "将当前方案写入键盘";
+        : `将「${selected?.name || ""}」写入键盘`;
     const progress = Math.round((snapshot?.apply?.progress || 0) * 100);
     if (applying || applyInFlight) {
       refs.applyBtn.replaceChildren(h("span", { class: "spinner" }), h("span", { class: "apply-label", text: `正在应用 ${progress}%` }));
@@ -352,20 +371,22 @@ function openProfileMenu() {
   closeProfileMenu();
   const snapshot = store.snapshot;
   const menu = h("div", { class: "profile-menu", role: "menu", "aria-label": "切换配置方案" });
-  menu.appendChild(h("div", { class: "profile-menu-label", text: "配置方案" }));
+  menu.appendChild(h("div", { class: "profile-menu-label", text: "选择方案（应用后写入键盘）" }));
 
+  const selected = selectedProfile();
   const items = [];
   for (const profile of snapshot?.profiles || []) {
+    const isSelected = selected?.id === profile.id;
     const item = h(
       "button",
       {
         class: "profile-menu-item",
         type: "button",
         role: "menuitemradio",
-        "aria-checked": String(Boolean(profile.active)),
+        "aria-checked": String(isSelected),
         onClick: () => {
           closeProfileMenu(false);
-          if (!profile.active) activateProfile(profile.id);
+          selectProfile(profile.id);
         },
       },
       h("span", { class: "profile-dot", style: { background: profile.color } }),
@@ -373,9 +394,12 @@ function openProfileMenu() {
         "span",
         { class: "profile-menu-text" },
         h("span", { class: "profile-menu-name", text: profile.name }),
-        h("span", { class: "profile-menu-meta", text: `${profile.overrides_count} 处自定义` })
+        h(
+          "span",
+          { class: "profile-menu-meta", text: `${profile.overrides_count} 处自定义${profile.active ? " · 已写入键盘" : ""}` }
+        )
       ),
-      profile.active ? icon("check", { size: 14, cls: "profile-menu-check" }) : null
+      isSelected ? icon("check", { size: 14, cls: "profile-menu-check" }) : null
     );
     items.push(item);
     menu.appendChild(item);
@@ -409,21 +433,10 @@ function openProfileMenu() {
   });
 }
 
-async function activateProfile(id) {
-  try {
-    const result = await api.profileActivate(id);
-    if (result?.reason) toast("info", result.reason);
-  } catch (err) {
-    toast("error", errorText(err));
-  } finally {
-    await refreshSnapshot();
-    updateTopbar();
-  }
-}
-
-async function applyActiveProfile() {
+/** Write the selected profile to the keyboard (only this changes `active`). */
+async function applySelectedProfile() {
   const snapshot = store.snapshot;
-  const active = activeProfile();
+  const selected = selectedProfile();
   if (!snapshot?.daemon?.running) {
     toast("warning", "守护进程未运行，无法写入键盘");
     return;
@@ -432,12 +445,13 @@ async function applyActiveProfile() {
     toast("warning", "键盘未连接，无法写入配置");
     return;
   }
-  if (!active || applyInFlight) return;
+  if (!selected || applyInFlight) return;
   applyInFlight = true;
   updateTopbar();
   try {
-    const result = await api.profileActivate(active.id);
+    const result = await api.profileActivate(selected.id);
     if (result?.reason) toast("info", result.reason);
+    else toast("success", `已把「${selected.name}」写入键盘`);
   } catch (err) {
     toast("error", errorText(err));
   } finally {
@@ -553,7 +567,7 @@ async function boot() {
   buildTopbar();
 
   subscribe((event) => {
-    if (event.type === "snapshot") scheduleRender();
+    if (event.type === "snapshot" || event.type === "selection") scheduleRender();
     else if (event.type === "dirty") updateTopbar();
   });
 

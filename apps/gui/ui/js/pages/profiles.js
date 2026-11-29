@@ -5,7 +5,7 @@
 
 import { api } from "../api.js";
 import { app } from "../app.js";
-import { refreshSnapshot, store } from "../state.js";
+import { refreshSnapshot, selectProfile, selectedProfile, store } from "../state.js";
 import {
   confirmDialog,
   downloadText,
@@ -25,6 +25,7 @@ function signature(snap) {
   return JSON.stringify([
     snap.daemon?.running,
     snap.active_profile_id,
+    store.selectedProfileId,
     snap.profiles.map((p) => [p.id, p.name, p.description, p.color, p.overrides_count, p.updated_at_ms]),
   ]);
 }
@@ -36,6 +37,7 @@ export function createProfilesPage() {
   let pending = false;
 
   const activeProfileId = () => store.snapshot?.active_profile_id || null;
+  const selectedProfileId = () => selectedProfile()?.id || null;
 
   function build() {
     const snap = store.snapshot;
@@ -48,7 +50,7 @@ export function createProfilesPage() {
         "div",
         { class: "profiles-count" },
         h("span", { class: "profiles-count-value", text: String(snap.profiles.length) }),
-        h("span", { class: "profiles-count-label", text: "个配置方案 · 按键、灯效与性能独立保存" })
+        h("span", { class: "profiles-count-label", text: "个配置方案 · 点击卡片选中，点「应用」写入键盘" })
       ),
       h(
         "div",
@@ -119,6 +121,7 @@ export function createProfilesPage() {
 
   function profileCard(profile, { daemonDown }) {
     const isActive = profile.active || profile.id === activeProfileId();
+    const isSelected = profile.id === selectedProfileId();
     const applyBtn = h(
       "button",
       {
@@ -129,8 +132,10 @@ export function createProfilesPage() {
           const btn = event.currentTarget;
           btn.disabled = true;
           try {
+            selectProfile(profile.id);
             const result = await api.profileActivate(profile.id);
             if (result?.reason) toast("info", result.reason);
+            else toast("success", `已把「${profile.name}」写入键盘`);
             await afterMutation();
           } catch (err) {
             toast("error", errorText(err));
@@ -144,7 +149,10 @@ export function createProfilesPage() {
 
     return h(
       "article",
-      { class: `profile-card card${isActive ? " is-active" : ""}` },
+      {
+        class: `profile-card card${isActive ? " is-active" : ""}${isSelected ? " is-selected" : ""}`,
+        onClick: () => selectProfile(profile.id),
+      },
       h(
         "div",
         { class: "profile-card-head" },
@@ -159,7 +167,11 @@ export function createProfilesPage() {
             h("div", { class: "profile-card-sub", text: profile.id })
           )
         ),
-        isActive ? h("span", { class: "chip chip--accent" }, h("span", { class: "dot dot--accent" }), "当前方案") : null
+        isActive
+          ? h("span", { class: "chip chip--success" }, h("span", { class: "dot dot--success" }), "已写入键盘")
+          : isSelected
+            ? h("span", { class: "chip chip--accent" }, h("span", { class: "dot dot--accent" }), "已选中")
+            : null
       ),
       h("p", { class: "profile-card-desc", text: profile.description || "未填写描述" }),
       h(

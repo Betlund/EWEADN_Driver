@@ -4,7 +4,13 @@
 
 import { api } from "../api.js";
 import { app } from "../app.js";
-import { activeProfile, refreshSnapshot, store } from "../state.js";
+import {
+  activeProfile,
+  refreshSnapshot,
+  selectProfile,
+  selectedProfile,
+  store,
+} from "../state.js";
 import { h, toast, isOverlayOpen } from "../dom.js";
 import { icon } from "../icons.js";
 import { createKeyboardBoard } from "../board.js";
@@ -19,6 +25,7 @@ function signature(snap) {
     snap.daemon?.running,
     snap.device?.state,
     snap.active_profile_id,
+    store.selectedProfileId,
     snap.profiles.map((p) => [p.id, p.name, p.color, p.overrides_count, p.updated_at_ms]),
     snap.apply?.state,
     snap.apply?.last_applied_at_ms,
@@ -37,7 +44,7 @@ export function createOverviewPage() {
   let alive = false;
 
   function fetchKeys() {
-    const active = activeProfile();
+    const active = selectedProfile();
     const token = ++keysToken;
     if (!active || !store.snapshot?.daemon?.running) {
       pageKeys = {};
@@ -62,6 +69,7 @@ export function createOverviewPage() {
   function build() {
     const snap = store.snapshot;
     const active = activeProfile();
+    const selected = selectedProfile();
     const device = snap.device || {};
     const info = device.info;
     const ready = device.state === "ready" && snap.daemon?.running;
@@ -333,33 +341,22 @@ export function createOverviewPage() {
     // active profile card --------------------------------------------------
     const profileChips = h(
       "div",
-      { class: "profile-chips", role: "group", "aria-label": "快速切换方案" },
+      { class: "profile-chips", role: "group", "aria-label": "选择配置方案" },
       snap.profiles.map((profile) =>
         h(
           "button",
           {
             class: "profile-chip",
             type: "button",
-            "aria-pressed": String(profile.active),
-            disabled: daemonDown || snap.profiles.length < 2,
-            title: `应用方案「${profile.name}」`,
-            onClick: async (event) => {
-              const btn = event.currentTarget;
-              if (profile.active) return;
-              try {
-                btn.disabled = true;
-                const result = await api.profileActivate(profile.id);
-                if (result?.reason) toast("info", result.reason);
-                await refresh();
-              } catch (err) {
-                toast("error", errorText(err));
-              } finally {
-                btn.disabled = false;
-              }
-            },
+            "aria-pressed": String(selected?.id === profile.id),
+            title: profile.active
+              ? `选择方案「${profile.name}」（已写入键盘）`
+              : `选择方案「${profile.name}」，然后点击「应用到键盘」`,
+            onClick: () => selectProfile(profile.id),
           },
           profileDot(profile.color),
-          profile.name
+          profile.name,
+          profile.active ? icon("check", { size: 11, cls: "profile-chip-check" }) : null
         )
       )
     );
@@ -370,7 +367,12 @@ export function createOverviewPage() {
       h(
         "div",
         { class: "active-profile-head" },
-        h("div", {}, h("div", { class: "card-title", text: "当前方案" }), h("div", { class: "card-sub", text: "点击方案名即可即时切换" })),
+        h(
+          "div",
+          {},
+          h("div", { class: "card-title", text: "方案选择" }),
+          h("div", { class: "card-sub", text: "点击方案名选中，再点「应用到键盘」写入；改动只保存到方案" })
+        ),
         h(
           "button",
           { class: "section-link", type: "button", onClick: () => app.navigate("profiles") },
@@ -378,27 +380,41 @@ export function createOverviewPage() {
           icon("chevron-right", { size: 12 })
         )
       ),
-      active
+      selected
         ? h(
             "div",
             { class: "active-profile" },
-            profileAvatar(active.name, active.color),
+            profileAvatar(selected.name, selected.color),
             h(
               "div",
               { class: "active-profile-text" },
-              h("div", { class: "active-profile-name", text: active.name }),
-              h("div", { class: "active-profile-desc", text: active.description || "未填写描述" })
+              h(
+                "div",
+                { class: "active-profile-name-row" },
+                h("div", { class: "active-profile-name", text: selected.name }),
+                h(
+                  "span",
+                  {
+                    class: `chip ${active && active.id === selected.id ? "chip--success" : "chip--warning"}`,
+                    text: active && active.id === selected.id ? "已写入键盘" : "未应用",
+                  }
+                )
+              ),
+              h("div", { class: "active-profile-desc", text: selected.description || "未填写描述" }),
+              active && active.id !== selected.id
+                ? h("div", { class: "active-profile-note", text: `键盘当前仍是「${active.name}」` })
+                : null
             )
           )
         : emptyState({ iconName: "profiles", title: "暂无配置方案", text: "创建第一个方案来保存按键、灯效和性能设置。" }),
-      active
+      selected
         ? h(
             "div",
             { class: "active-profile-stats" },
             icon("edit", { size: 12 }),
-            `${active.overrides_count} 处按键自定义`,
+            `${selected.overrides_count} 处按键自定义`,
             h("span", { class: "dot-sep", text: "·" }),
-            `更新于 ${relativeTime(active.updated_at_ms)}`
+            `更新于 ${relativeTime(selected.updated_at_ms)}`
           )
         : null,
       profileChips,
@@ -415,18 +431,21 @@ export function createOverviewPage() {
               }`
             : "尚未写入键盘"
         ),
-        active
+        selected
           ? h(
               "button",
               {
                 class: "btn btn-soft btn-sm",
                 type: "button",
+                disabled: daemonDown || !ready,
+                title: daemonDown ? "守护进程未运行" : !ready ? "键盘未连接" : `把「${selected.name}」写入键盘`,
                 onClick: async (event) => {
                   const btn = event.currentTarget;
                   btn.disabled = true;
                   try {
-                    const result = await api.profileActivate(active.id);
+                    const result = await api.profileActivate(selected.id);
                     if (result?.reason) toast("info", result.reason);
+                    else toast("success", `已把「${selected.name}」写入键盘`);
                     await refresh();
                   } catch (err) {
                     toast("error", errorText(err));
@@ -436,7 +455,7 @@ export function createOverviewPage() {
                 },
               },
               icon("send", { size: 13 }),
-              "应用此方案"
+              "应用到键盘"
             )
           : null
       )

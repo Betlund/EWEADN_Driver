@@ -1631,3 +1631,39 @@
 .apply-bar-sub.is-error {
   color: var(--danger);
 }
+
+/* --------------------------------------------------- profile selection --- */
+/* A card can be "selected" (viewed/edited) independently from "active"
+   (written to the keyboard). Selection never touches the hardware. */
+.active-profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.active-profile-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--warning);
+}
+
+.profile-chip-check {
+  margin-left: 1px;
+  color: currentColor;
+  flex: none;
+}
+
+.profile-card {
+  cursor: pointer;
+}
+
+.profile-card.is-selected:not(.is-active) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-card);
+}
+
+.profile-card.is-selected.is-active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent), var(--shadow-card);
+}

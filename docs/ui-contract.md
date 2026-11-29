@@ -187,14 +187,18 @@ Unknown commands must reject with `"未知命令"`.
 The frontend has a left sidebar with six pages and a persistent header.
 
 1. **概览 (overview)** — device hero (model, transport, firmware, battery),
-   stylised 87-key board preview, active profile with instant profile chips
-   (click = `profile_activate`), four status tiles (polling rate, sleep,
-   debounce, lighting mode), recent activity list (derived from snapshot
-   changes), shortcuts to the other pages. Must handle disconnected state with a
-   clear call to action.
-2. **配置方案 (profiles)** — cards for every profile, active badge, actions
-   (apply / edit / duplicate / export / delete), "新建方案" and "导入" buttons.
-   Applying shows optimistic progress and a toast with the measured duration.
+   stylised 87-key board preview, profile selection chips (clicking only selects
+   the profile for viewing/editing — it must NOT write the keyboard), an explicit
+   "应用到键盘" action that calls `profile_activate` for the selected profile,
+   four status tiles (polling rate, sleep, debounce, lighting mode), recent
+   activity list (derived from snapshot changes), shortcuts to the other pages.
+   Must handle disconnected state with a clear call to action.
+2. **配置方案 (profiles)** — cards for every profile, an "已写入键盘" badge for the
+   applied profile and a selection state for the card being viewed/edited,
+   actions (apply / edit / duplicate / export / delete), "新建方案" and "导入"
+   buttons. Clicking a card only selects it; the apply button is the only action
+   that writes the keyboard and shows optimistic progress plus a toast with the
+   measured duration.
 3. **按键映射 (keymap)** — interactive 87-key board using `catalog.keymap`;
    click a key to open an editor panel with the current action and category tabs
    `默认 / 键盘 / 多媒体 / 鼠标 / 功能 / SOCD`; searchable lists; set action,
@@ -206,11 +210,13 @@ The frontend has a left sidebar with six pages and a persistent header.
    secondary color controls (native color input + preset swatches + hex field),
    color mode switch, brightness/speed level pickers (1..5), direction toggle
    for modes that support it, effect sub-mode for heartbeat. Changes autosave to
-   the profile and live-apply to the device with a 250 ms debounce; show a
-   discreet "已同步到键盘" indicator. Disabled controls must look disabled.
+   the profile only (no hardware writes); the header "应用到键盘" action performs
+   the actual write. Show a discreet "已保存到方案 · 点上方「应用到键盘」写入"
+   indicator. Disabled controls must look disabled.
 5. **性能 (performance)** — polling rate segmented control (125/250/500/1000),
    debounce level 1..5, wireless sleep 0..30 min, Win-lock toggle, system mode
-   (Windows/macOS) segmented control, "应用到键盘" button, plus a factory-reset
+   (Windows/macOS) segmented control; changes are saved to the profile and the
+   "应用到键盘" button applies the whole selected profile; plus a factory-reset
    danger zone with a typed confirmation dialog.
 6. **设置 (settings)** — theme override (跟随系统 / 浅色 / 深色), start-on-boot
    status with buttons, API/daemon information (socket path, HTTP address,

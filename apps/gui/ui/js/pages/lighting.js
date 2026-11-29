@@ -4,7 +4,7 @@
  */
 
 import { api } from "../api.js";
-import { activeProfile, setDirty, store } from "../state.js";
+import { selectedProfile, setDirty, store } from "../state.js";
 import { h, toast, isOverlayOpen } from "../dom.js";
 import { icon } from "../icons.js";
 import { levelPicker, segmented } from "../components.js";
@@ -40,7 +40,12 @@ export function createLightingPage() {
   let refs = {};
 
   function pageSignature(snapshot) {
-    return JSON.stringify([snapshot.daemon?.running, snapshot.active_profile_id, snapshot.device?.state]);
+    return JSON.stringify([
+      snapshot.daemon?.running,
+      snapshot.active_profile_id,
+      store.selectedProfileId,
+      snapshot.device?.state,
+    ]);
   }
 
   function connected() {
@@ -63,10 +68,10 @@ export function createLightingPage() {
     if (!refs.sync) return;
     const iconName = syncState === "syncing" ? "refresh" : syncState === "synced" ? "check" : "info";
     const config = {
-      synced: { cls: "", text: connected() ? "已同步到键盘" : "已保存到方案 · 键盘未连接" },
-      syncing: { cls: "", text: "正在同步到键盘…" },
+      synced: { cls: "", text: connected() ? "已保存到方案 · 点上方「应用到键盘」写入" : "已保存到方案 · 键盘未连接" },
+      syncing: { cls: "", text: "正在保存到方案…" },
       offline: { cls: "is-offline", text: "已保存到方案 · 键盘未连接" },
-      error: { cls: "is-offline", text: "同步失败，修改已保存在方案中" },
+      error: { cls: "is-offline", text: "保存失败，请重试" },
     }[syncState] || { cls: "", text: "" };
     refs.sync.className = `sync-status ${config.cls}`;
     refs.sync.replaceChildren(
@@ -82,12 +87,7 @@ export function createLightingPage() {
     try {
       await api.profileUpdate({ id: profile.id, led: clone(led) });
       setDirty(true, profile.id);
-      if (connected()) {
-        await api.deviceSetLed(clone(led));
-        syncState = "synced";
-      } else {
-        syncState = "offline";
-      }
+      syncState = connected() ? "synced" : "offline";
     } catch (err) {
       syncState = "error";
       toast("error", errorText(err));
@@ -228,7 +228,7 @@ export function createLightingPage() {
     );
 
     const colorNoteText = h("span", {
-      text: "颜色会实时写入键盘；渐变模式下键盘在两种颜色之间流动。",
+      text: "颜色会保存到方案；点「应用到键盘」后生效。渐变模式下键盘在两种颜色之间流动。",
     });
     const colorBlock = h(
       "div",
@@ -389,8 +389,8 @@ export function createLightingPage() {
       h(
         "div",
         { class: "lighting-controls-head" },
-        h("div", {}, h("div", { class: "card-title", text: "颜色与亮度" }), h("div", { class: "card-sub", text: "修改会实时写入键盘" })),
-        h("span", { class: "chip chip--outline", text: "实时同步" })
+        h("div", {}, h("div", { class: "card-title", text: "颜色与亮度" }), h("div", { class: "card-sub", text: "修改会保存到方案，应用后写入键盘" })),
+        h("span", { class: "chip chip--outline", text: "自动保存" })
       ),
       h(
         "div",
@@ -512,7 +512,7 @@ export function createLightingPage() {
     if (refs.heartbeat) refs.heartbeat.set(led.effect_mode_type || 0);
     if (refs.colorNoteText) {
       refs.colorNoteText.textContent = supportsColor
-        ? "颜色会实时写入键盘；渐变模式下键盘在两种颜色之间流动。"
+        ? "颜色会保存到方案；点「应用到键盘」后生效。渐变模式下键盘在两种颜色之间流动。"
         : "该灯效使用内置自动配色，无需选择颜色。";
     }
     if (refs.strip) setStripColors(refs.strip);
@@ -520,7 +520,7 @@ export function createLightingPage() {
 
   // ---------------------------------------------------------------- load ----
   async function load() {
-    const active = activeProfile();
+    const active = selectedProfile();
     if (!active) {
       renderDaemonDown();
       return;
@@ -569,7 +569,7 @@ export function createLightingPage() {
             { class: "empty-state" },
             h("span", { class: "empty-icon" }, icon("server", { size: 22 })),
             h("div", { class: "empty-title", text: "守护进程未运行" }),
-            h("p", { class: "empty-text", text: "灯效配置保存在守护进程中。启动服务后即可编辑并实时同步到键盘。" })
+            h("p", { class: "empty-text", text: "灯效配置保存在守护进程中。启动服务后即可编辑，应用后写入键盘。" })
           )
         )
       )
