@@ -87,9 +87,9 @@ pub struct DeviceInfo {
     /// Wired firmware often reports `0` here even when the battery is full, so
     /// use `battery_percent` for display purposes.
     pub battery_level: u8,
-    /// Normalized battery percentage for display: `Some(100)` when the firmware
-    /// reports a full charge even though the raw level byte is 0, `None` when the
-    /// value is unknown (e.g. wired USB without battery telemetry).
+    /// Normalized battery percentage for display. `None` when the firmware does
+    /// not expose a real level — which is the normal case on wired USB (the
+    /// level byte stays 0 even when the charge state says full).
     pub battery_percent: Option<u8>,
     /// Charging state: 0 idle, 1 charging, 2 full.
     pub charge_status: u8,
@@ -137,11 +137,10 @@ impl DeviceInfo {
         let work_mode = payload[16];
         let battery_level = payload[17];
         let charge_status = payload[18];
-        let battery_percent = if charge_status == 2 {
-            // "Full" is authoritative; wired firmware commonly leaves the
-            // percentage byte at zero.
-            Some(100)
-        } else if battery_level > 0 {
+        // Battery capacity is only reported on wireless transports. Wired
+        // firmware keeps the level byte at 0; do not turn that (or the
+        // "charge status: full" flag) into a fake percentage.
+        let battery_percent = if work_mode != 0 && battery_level > 0 {
             Some(battery_level.min(100))
         } else {
             None
@@ -574,19 +573,23 @@ mod tests {
     }
 
     #[test]
-    fn full_charge_overrides_zero_battery_byte() {
-        // Wired firmware 1.23 reports battery_level=0 + charge_status=full.
+    fn wired_battery_is_unknown_even_when_charge_state_says_full() {
+        // Wired firmware 1.23 reports battery_level=0 + charge_status=full;
+        // capacity is not readable over USB, so the normalized value stays
+        // unknown instead of pretending to be 100%.
         let mut payload = device_info_payload();
+        payload[16] = 0; // USB
         payload[17] = 0;
-        payload[18] = 2;
+        payload[18] = 2; // full
         let info = DeviceInfo::decode(&payload).unwrap();
-        assert_eq!(info.battery_percent, Some(100));
+        assert_eq!(info.battery_percent, None);
         assert_eq!(info.charge_status_name, "full");
     }
 
     #[test]
-    fn unknown_battery_is_none() {
+    fn unknown_wireless_battery_is_none() {
         let mut payload = device_info_payload();
+        payload[16] = 2; // 2.4G
         payload[17] = 0;
         payload[18] = 0;
         let info = DeviceInfo::decode(&payload).unwrap();
@@ -594,8 +597,9 @@ mod tests {
     }
 
     #[test]
-    fn battery_level_is_clamped_to_one_hundred() {
+    fn wireless_battery_level_is_clamped_to_one_hundred() {
         let mut payload = device_info_payload();
+        payload[16] = 2; // 2.4G
         payload[17] = 200;
         payload[18] = 0;
         let info = DeviceInfo::decode(&payload).unwrap();

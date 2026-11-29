@@ -226,11 +226,11 @@ curl -s -X POST -H 'Content-Type: application/json' \
 | `last_seen_at_ms` | number | 最近一次成功通信时间 |
 
 `DeviceInfo`：`model`、`firmware_version`、`work_mode`/`work_mode_name`、
-`battery_level`（固件原始字节）、`battery_percent`（规范化后的显示值：充满时
-为 `100`，未知为 `null`）、`charge_status`/`charge_status_name`、
+`battery_level`（固件原始字节）、`battery_percent`（仅在无线模式下有值，USB
+供电时固件不上报容量，故为 `null`）、`charge_status`/`charge_status_name`、
 `frame_version`、`lighting_version`、`firmware_status` 等。有线固件常把
-`battery_level` 报成 0 而 `charge_status=2`（已充满），请优先使用
-`battery_percent`。
+`battery_level` 报成 0，此时 `battery_percent` 为 `null`，不要把它显示成 0%
+或 100%；请仅在 `battery_percent != null` 时展示电量。
 
 `HardwareState`：`led`、`game_mode`、`keys_overridden`（与出厂表的差异键数）、
 `key_table_hash`（FNV-1a 指纹）。

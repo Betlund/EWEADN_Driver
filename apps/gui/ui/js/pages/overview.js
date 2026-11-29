@@ -92,7 +92,7 @@ export function createOverviewPage() {
             daemonDown ? "守护进程未运行" : "未检测到键盘"
           ),
       ready && info ? h("span", { class: "chip" }, icon("usb", { size: 12 }), TRANSPORT[device.transport] || info.work_mode_name || "USB") : null,
-      ready && info
+      ready && info && batteryState.percent != null
         ? h("span", { class: "chip" }, icon("battery", { size: 12 }), batteryState.short)
         : null,
       info?.firmware_version ? h("span", { class: "chip chip--outline" }, `固件 ${info.firmware_version}`) : null

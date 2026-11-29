@@ -1953,38 +1953,34 @@ fn battery_text(info: &Value) -> String {
     let level = info
         .get("battery_percent")
         .and_then(Value::as_u64)
-        .or_else(|| {
-            if full {
-                Some(100)
-            } else {
-                info.get("battery_level")
-                    .and_then(Value::as_u64)
-                    .filter(|value| *value > 0)
-            }
-        })
         .map(|value| value.min(100));
-    if full {
-        return if wired {
-            "已充满 · USB 供电".to_string()
-        } else {
-            "已充满".to_string()
-        };
-    }
-    if charging {
-        return match level {
-            Some(level) => format!("充电中 · {level}%"),
-            None => "充电中".to_string(),
-        };
-    }
     if wired {
-        return match level {
-            Some(level) => format!("{level}% · USB 供电"),
-            None => "USB 供电".to_string(),
+        // USB does not carry battery capacity data; do not invent a percentage.
+        return if charging {
+            "USB 供电 · 充电中".to_string()
+        } else {
+            "USB 供电（电量不可读）".to_string()
         };
     }
     match level {
-        Some(level) => format!("{level}%"),
-        None => "未读取".to_string(),
+        Some(level) => {
+            if full {
+                format!("已充满 · {level}%")
+            } else if charging {
+                format!("充电中 · {level}%")
+            } else {
+                format!("{level}%")
+            }
+        }
+        None => {
+            if full {
+                "已充满".to_string()
+            } else if charging {
+                "充电中".to_string()
+            } else {
+                "未读取".to_string()
+            }
+        }
     }
 }
 

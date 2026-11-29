@@ -100,41 +100,50 @@ export function errorText(err) {
 /**
  * Normalize the firmware battery fields for display.
  *
- * Wired firmware (e.g. X87 1.23) reports `battery_level = 0` but
- * `charge_status = full`; treat "full" as 100% instead of showing an empty
- * battery. Wireless firmware usually reports a real level.
+ * Wired USB does not expose battery capacity at all: X87 firmware 1.23 reports
+ * `battery_level = 0` and may even report `charge_status = full`.  We therefore
+ * never turn that into a percentage — wired connections show "USB 供电（电量不可读）".
+ * Wireless transports report a real level which is shown directly.
  */
 export function batteryInfo(info) {
   const wired = info?.work_mode === 0;
   const full = info?.charge_status === 2;
   const charging = info?.charge_status === 1;
   let percent = null;
-  if (Number.isFinite(info?.battery_percent)) percent = info.battery_percent;
-  else if (full) percent = 100;
-  else if (Number.isFinite(info?.battery_level) && info.battery_level > 0) percent = info.battery_level;
+  if (!wired) {
+    if (Number.isFinite(info?.battery_percent)) percent = info.battery_percent;
+    else if (Number.isFinite(info?.battery_level) && info.battery_level > 0) percent = info.battery_level;
+  }
   if (percent != null) percent = Math.max(0, Math.min(100, Math.round(percent)));
 
   let note;
-  if (full) note = wired ? "已充满 · USB 供电" : "已充满";
-  else if (charging) note = percent != null ? `正在充电 · ${percent}%` : "正在充电";
-  else if (wired) note = percent != null ? `${percent}% · USB 供电` : "USB 供电";
-  else if (percent != null) note = "电池状态";
-  else note = "未读取";
+  let label;
+  if (wired) {
+    note = charging ? "USB 供电 · 充电中" : "USB 供电 · 电量不可读";
+    label = "USB";
+  } else if (percent != null) {
+    note = full ? `已充满 · ${percent}%` : charging ? `正在充电 · ${percent}%` : "电池状态";
+    label = full ? "已充满" : `${percent}%`;
+  } else {
+    note = full ? "已充满" : charging ? "正在充电" : "未读取";
+    label = full ? "已充满" : charging ? "充电中" : "未读取";
+  }
 
-  const label = full ? "已充满" : percent != null ? `${percent}%` : wired ? "USB 供电" : "未读取";
-  const tone = charging
-    ? "charging"
-    : percent == null
-      ? "unknown"
-      : percent <= 15
-        ? "critical"
-        : percent <= 35
-          ? "low"
-          : "ok";
+  const tone = wired
+    ? "unknown"
+    : charging
+      ? "charging"
+      : percent == null
+        ? "unknown"
+        : percent <= 15
+          ? "critical"
+          : percent <= 35
+            ? "low"
+            : "ok";
   return {
     percent,
     label,
-    short: percent != null ? `${percent}%` : label,
+    short: wired ? "USB" : percent != null ? `${percent}%` : label,
     note,
     wired,
     full,

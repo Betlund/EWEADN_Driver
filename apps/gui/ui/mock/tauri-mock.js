@@ -324,10 +324,10 @@ function deviceObj() {
       product: 5,
       work_mode: 0,
       work_mode_name: "USB",
-      // Mirrors the real wired X87 1.23 firmware: level byte is 0 while the
-      // charge state says full; the backend normalizes this to 100%.
+      // Mirrors the real wired X87 1.23 firmware: USB does not expose battery
+      // capacity, so the level stays unknown instead of pretending to be 100%.
       battery_level: 0,
-      battery_percent: 100,
+      battery_percent: null,
       charge_status: 2,
       charge_status_name: "full",
       axis_info: 0,
