@@ -176,6 +176,8 @@ eweadn update install --yes    # 下载、校验、替换二进制并重启守�
 
 GUI：设置 → 软件更新 → 检查更新 → 下载并安装 → 重启界面。
 
+![软件更新](docs/screenshots/settings-update-dark.png)
+
 更新只替换三个可执行文件；udev/systemd/desktop 等打包文件有变化时仍需重新运行
 `./install.sh`。自更新需要系统里有 `curl`、`tar`、`sha256sum`，并能访问 GitHub。
 
