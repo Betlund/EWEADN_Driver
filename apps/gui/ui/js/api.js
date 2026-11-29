@@ -62,6 +62,9 @@ export const api = {
   serviceStatus: () => invoke("service_status"),
   serviceControl: (action) => invoke("service_control", { action }),
   daemonStart: () => invoke("daemon_start"),
+  updateCheck: () => invoke("update_check"),
+  updateInstall: () => invoke("update_install"),
+  restartApp: () => invoke("restart_app"),
   themeSetOverride: (mode) => invoke("theme_set_override", { mode }),
   openUrl: (url) => invoke("open_url", { url }),
 };

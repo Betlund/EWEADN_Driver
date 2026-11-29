@@ -144,6 +144,63 @@ fn app_info_value(state: &AppState) -> Value {
     })
 }
 
+/// Check GitHub Releases for a newer driver build.
+#[tauri::command]
+pub async fn update_check() -> Result<Value, String> {
+    let availability = tauri::async_runtime::spawn_blocking(eweadn_update::check_default)
+        .await
+        .map_err(|error| format!("更新检查任务失败: {error}"))?
+        .map_err(|error| error.to_string())?;
+    serde_json::to_value(&availability).map_err(|error| error.to_string())
+}
+
+/// Download, verify and install the latest release, then restart the daemon.
+#[tauri::command]
+pub async fn update_install(state: State<'_, AppState>) -> Result<Value, String> {
+    let paths = state.paths.clone();
+    let availability = tauri::async_runtime::spawn_blocking(eweadn_update::check_default)
+        .await
+        .map_err(|error| format!("更新检查任务失败: {error}"))?
+        .map_err(|error| error.to_string())?;
+    if !availability.available() {
+        return Ok(json!({
+            "updated": false,
+            "state": availability.state,
+            "current_version": availability.current_version,
+            "latest_version": availability.latest_version,
+        }));
+    }
+    let report =
+        tauri::async_runtime::spawn_blocking(move || eweadn_update::install(&availability, None))
+            .await
+            .map_err(|error| format!("更新安装任务失败: {error}"))?
+            .map_err(|error| error.to_string())?;
+
+    process::service_control("restart", &paths).map_err(|error| {
+        format!(
+            "可执行文件已更新到 {}，但重启守护进程失败: {error}",
+            report.version
+        )
+    })?;
+    Ok(json!({
+        "updated": true,
+        "version": report.version,
+        "previous_version": report.previous_version,
+        "tag": report.tag,
+        "target_dir": report.target_dir,
+        "installed": report.installed,
+        "daemon_restarted": true,
+        "restart_required": true,
+        "detail": format!("已更新到 {}，重启控制面板后生效", report.version),
+    }))
+}
+
+/// Relaunch the GUI process (used after installing an update).
+#[tauri::command]
+pub fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
+}
+
 /// Static application + daemon information.
 #[tauri::command]
 pub async fn app_info(state: State<'_, AppState>) -> Result<Value, String> {

@@ -24,6 +24,10 @@ export function createSettingsPage() {
   let sig = null;
   let service = null;
   let serviceError = null;
+  let updateInfo = null;
+  let updateError = null;
+  let updateBusy = false;
+  let updateResult = null;
 
   const snap = () => store.snapshot;
   const appInfo = () => store.appInfo || {};
@@ -383,6 +387,154 @@ export function createSettingsPage() {
       )
     );
 
+    // -------------------------------------------------------------- update --
+    const releasesUrl =
+      updateInfo?.url || "https://github.com/Betlund/EWEADN_Driver/releases";
+    const updateChip = updateBusy
+      ? h("span", { class: "chip chip--outline", text: "检查中…" })
+      : updateResult?.updated
+        ? h("span", { class: "chip chip--success", text: "已更新" })
+        : updateInfo?.state === "available"
+          ? h("span", { class: "chip chip--accent", text: "有新版本" })
+          : updateInfo
+            ? h("span", {
+                class: "chip chip--outline",
+                text: updateInfo.state === "up_to_date" ? "已是最新" : "暂无 Release",
+              })
+            : h("span", { class: "chip chip--outline", text: "未检查" });
+
+    const updateRows = [
+      serviceRow(
+        "当前版本",
+        "通过 GitHub Releases 更新 eweadn / eweadnd / eweadn-gui，下载后校验 SHA-256。",
+        h("span", { class: "code-inline", text: `v${a.version || "0.2.0"}` }),
+        h(
+          "button",
+          {
+            class: "btn btn-secondary btn-sm",
+            type: "button",
+            disabled: updateBusy,
+            onClick: checkForUpdates,
+          },
+          icon("refresh", { size: 14 }),
+          updateBusy ? "检查中…" : "检查更新"
+        )
+      ),
+    ];
+    if (updateError) {
+      updateRows.push(
+        h("div", { class: "panel-note" }, icon("alert-triangle", { size: 12 }), updateError)
+      );
+    }
+    if (updateInfo?.state === "available" && !updateResult?.updated) {
+      updateRows.push(
+        serviceRow(
+          `发现新版本 ${updateInfo.latest_version || "?"}`,
+          [updateInfo.name, updateInfo.published_at ? `发布于 ${updateInfo.published_at.slice(0, 10)}` : null]
+            .filter(Boolean)
+            .join(" · ") || "GitHub Release",
+          h(
+            "button",
+            {
+              class: "btn btn-primary btn-sm",
+              type: "button",
+              disabled: updateBusy,
+              onClick: installUpdate,
+            },
+            icon("download", { size: 14 }),
+            updateBusy ? "正在下载…" : "下载并安装"
+          ),
+          h(
+            "button",
+            {
+              class: "btn btn-ghost btn-sm",
+              type: "button",
+              onClick: () => openReleasePage(releasesUrl),
+            },
+            "发布说明",
+            icon("external-link", { size: 12 })
+          )
+        )
+      );
+      if (updateInfo.notes) {
+        updateRows.push(
+          h(
+            "div",
+            { class: "panel-note" },
+            icon("info", { size: 12 }),
+            `${String(updateInfo.notes).replace(/\s+/g, " ").slice(0, 220)}`
+          )
+        );
+      }
+      updateRows.push(
+        h(
+          "div",
+          { class: "settings-row-desc" },
+          "安装后守护进程会自动重启；控制面板需要重启一次才能使用新版本。"
+        )
+      );
+    } else if (updateInfo?.state === "up_to_date" && !updateResult?.updated) {
+      updateRows.push(
+        h(
+          "div",
+          { class: "panel-note" },
+          icon("check", { size: 12 }),
+          `已是最新版本 v${updateInfo.latest_version || updateInfo.current_version}`
+        )
+      );
+    } else if (updateInfo?.state === "no_releases") {
+      updateRows.push(
+        h(
+          "div",
+          { class: "panel-note" },
+          icon("info", { size: 12 }),
+          "GitHub 仓库还没有发布 Release；发布后即可在这里一键更新。"
+        )
+      );
+    }
+    if (updateResult?.updated) {
+      updateRows.push(
+        serviceRow(
+          "更新已安装",
+          `${updateResult.previous_version} → ${updateResult.version} · 重启控制面板后生效`,
+          h(
+            "button",
+            {
+              class: "btn btn-primary btn-sm",
+              type: "button",
+              onClick: relaunchApp,
+            },
+            icon("refresh", { size: 14 }),
+            "重启界面"
+          )
+        )
+      );
+    }
+    updateRows.push(
+      h(
+        "div",
+        { class: "settings-row-desc" },
+        "仅在你点击「检查更新」时访问 GitHub；不发送设备或配置数据。"
+      )
+    );
+
+    const updateCard = h(
+      "section",
+      { class: "card settings-card" },
+      h(
+        "div",
+        { class: "card-head" },
+        h(
+          "div",
+          { class: "settings-card-title" },
+          h("span", { class: "settings-card-icon" }, icon("download", { size: 15 })),
+          "软件更新"
+        ),
+        updateChip
+      ),
+      h("div", { class: "card-body" }, updateRows)
+    );
+
     // --------------------------------------------------------------- about --
     const aboutCard = h(
       "section",
@@ -403,7 +555,7 @@ export function createSettingsPage() {
             "div",
             { class: "about-name-block" },
             h("div", { class: "about-name", text: "EWEADN X87 控制中心" }),
-            h("div", { class: "about-version", text: `v${a.version || "0.1.0"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
+            h("div", { class: "about-version", text: `v${a.version || "0.2.0"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
           ),
           h("span", { class: `chip ${a.mock ? "chip--warning" : "chip--success"}`, style: { marginLeft: "auto" } }, a.mock ? "预览模式 · Mock 后端" : "真实后端已连接")
         ),
@@ -414,14 +566,14 @@ export function createSettingsPage() {
         h(
           "div",
           { class: "about-links" },
-          externalLink("https://github.com/eweadn-linux/eweadn-driver", "项目仓库", "external-link"),
-          externalLink("https://github.com/eweadn-linux/eweadn-driver#protocol", "协议说明", "link")
+          externalLink("https://github.com/Betlund/EWEADN_Driver", "项目仓库", "external-link"),
+          externalLink("https://github.com/Betlund/EWEADN_Driver/blob/main/docs/protocol.md", "协议说明", "link")
         ),
         h(
           "div",
           { class: "about-foot" },
           icon("shield", { size: 12 }),
-          h("span", { text: "本地运行 · 无遥测 · 无网络请求" }),
+          h("span", { text: "本地运行 · 无遥测 · 仅在检查更新时访问 GitHub" }),
           h("span", { class: "dot-sep", text: "·" }),
           h("span", { text: "微控制器协议由社区逆向整理，仅供兼容用途。" })
         )
@@ -437,6 +589,7 @@ export function createSettingsPage() {
           { class: "settings-layout" },
           appearanceCard,
           serviceCard,
+          h("div", { style: { gridColumn: "1 / -1" } }, updateCard),
           apiCard,
           dataCard,
           h("div", { style: { gridColumn: "1 / -1" } }, aboutCard)
@@ -549,6 +702,61 @@ export function createSettingsPage() {
       toast("success", `已导入 ${list.length} 个方案`);
     } catch (err) {
       toast("error", err instanceof SyntaxError ? "JSON 格式错误，导入失败" : errorText(err));
+    }
+  }
+
+  async function checkForUpdates() {
+    if (updateBusy) return;
+    updateBusy = true;
+    updateError = null;
+    rebuild();
+    try {
+      updateInfo = await api.updateCheck();
+    } catch (err) {
+      updateInfo = null;
+      updateError = `检查更新失败：${errorText(err)}`;
+    } finally {
+      updateBusy = false;
+      if (alive) rebuild();
+    }
+  }
+
+  async function installUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    updateError = null;
+    rebuild();
+    try {
+      const result = await api.updateInstall();
+      if (result?.updated) {
+        updateResult = result;
+        updateInfo = null;
+        toast("success", result.detail || "更新已安装");
+      } else {
+        toast("info", "当前已经是最新版本");
+      }
+    } catch (err) {
+      updateError = `安装更新失败：${errorText(err)}`;
+      toast("error", updateError);
+    } finally {
+      updateBusy = false;
+      if (alive) rebuild();
+    }
+  }
+
+  async function relaunchApp() {
+    try {
+      await api.restartApp();
+    } catch (err) {
+      toast("error", errorText(err));
+    }
+  }
+
+  async function openReleasePage(url) {
+    try {
+      await api.openUrl(url);
+    } catch (err) {
+      toast("error", errorText(err));
     }
   }
 

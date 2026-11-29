@@ -4,18 +4,19 @@ members = [
     "crates/eweadn-proto",
     "crates/eweadn-hid",
     "crates/eweadn-config",
+    "crates/eweadn-update",
     "crates/eweadnd",
     "crates/eweadn-cli",
     "apps/gui/src-tauri",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 authors = ["EWEADN Linux driver contributors"]
-repository = "https://github.com/eweadn-linux/eweadn-driver"
+repository = "https://github.com/Betlund/EWEADN_Driver"
 description = "Open-source Linux driver, daemon, CLI and GUI for EWEADN X87 (Huafenda) keyboards"
 
 [workspace.dependencies]
@@ -29,6 +30,7 @@ clap = { version = "4", features = ["derive", "env"] }
 eweadn-proto = { path = "crates/eweadn-proto" }
 eweadn-hid = { path = "crates/eweadn-hid" }
 eweadn-config = { path = "crates/eweadn-config" }
+eweadn-update = { path = "crates/eweadn-update" }
 
 [profile.release]
 opt-level = 3

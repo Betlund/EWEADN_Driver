@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 eweadn-proto = { workspace = true }
 eweadn-config = { workspace = true }
+eweadn-update = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 libc = { workspace = true }

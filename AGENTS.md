@@ -43,6 +43,18 @@ CARGO_HOME=$PWD/.cargo-home cargo fmt --all
 本机沙箱内没有 `/dev/hidraw*`，硬件相关验证需用户在真实桌面环境运行
 `install.sh` / `eweadn doctor`；不要在沙箱里尝试 `mknod` 或请求更高权限。
 
+## 发布与更新
+
+- 版本号在根 `Cargo.toml` 的 `workspace.package.version` 与
+  `apps/gui/src-tauri/tauri.conf.json` 同步；推送 `vX.Y.Z` tag 会触发
+  `.github/workflows/release.yml` 构建并发布 GitHub Release。
+- 本地打包：`./scripts/package-release.sh`（产出 `dist/`，已 gitignore，
+  含 tarball 与 `SHA256SUMS`）。
+- 自更新逻辑在 `crates/eweadn-update`：只访问 GitHub Releases，校验
+  SHA-256 后原子替换三个可执行文件。测试/镜像可用 `EWEADN_UPDATE_API`、
+  `EWEADN_UPDATE_REPO`、`EWEADN_UPDATE_TOKEN` 覆盖。
+- 更新只替换二进制；udev/systemd/desktop 变更仍需 `install.sh`。
+
 ## 编码风格
 
 - Rust：`cargo fmt` + clippy 零警告；协议错误用 `ProtoError`，I/O 用 `HidError`，

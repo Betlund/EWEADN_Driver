@@ -215,6 +215,10 @@ Disconnected 并在下次连接时重试。整个管线有 12 s 预算，防止 
 - **udev**：对 `0c45:8006` / `0c45:fefe` 的 hidraw 节点设置 `uaccess` ACL、
   `eweadn` 组与 `/dev/eweadn-hidraw` 稳定链接；驱动发现时优先使用稳定链接，但
   始终以 sysfs 的 usage page 校验为准，不依赖符号链接存在。
+- **自动更新**：`crates/eweadn-update` 查询 GitHub Releases，下载
+  `eweadn-<version>-x86_64-unknown-linux-gnu.tar.gz`，用同 Release 的
+  `SHA256SUMS` 校验后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`；CLI 与 GUI
+  共用该库，重启守护进程/界面由各自负责。
 - **单实例锁**：守护进程启动时对 `<socket>.lock` 加 `flock`，第二个实例会在
   打开设备前失败并在错误/日志中给出持有者 PID，避免两个 daemon 争抢设备；
   设备 flock 冲突时还会扫描 `/proc` 列出占用 hidraw 的进程，供 `eweadn daemon clean` 处理。

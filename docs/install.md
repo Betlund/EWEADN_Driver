@@ -197,6 +197,20 @@ eweadn doctor --json | jq '.[] | select(.state != "ok")'
 
 ## 8. 升级
 
+推荐使用内置的 GitHub Release 更新（会校验 SHA-256 后原子替换二进制）：
+
+```bash
+eweadn update check            # 查看当前/最新版本
+eweadn update install --yes    # 下载并安装，自动重启守护进程
+eweadn doctor
+```
+
+GUI 也可以：设置 → 软件更新 → 检查更新 → 下载并安装 → 重启界面。更新只替换
+`eweadn`、`eweadnd`、`eweadn-gui`；安装脚本、udev/systemd 单元或桌面入口有变化时，
+仍需重新执行 `./install.sh`（系统部分用 `./install.sh --system`）。
+
+从源码手动升级（开发者/无 Release 时）：
+
 ```bash
 git pull
 cargo build --release

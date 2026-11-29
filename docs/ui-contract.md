@@ -169,6 +169,9 @@ missing from the map means "factory default". `type` is one of `keyboard`,
 | `service_status` | – | `{ daemon_active, daemon_enabled, autostart_enabled, linger_enabled, unit_path, udev_rule_installed }` | systemd user unit + udev status |
 | `service_control` | `{ action }` | `{ ok, detail, status }` | `start` / `stop` / `restart` / `enable_autostart` / `disable_autostart` / `install_user` / `uninstall_user` / `clean`（结束所有残留 eweadnd 进程） |
 | `daemon_start` | – | `{ ok, detail }` | spawns `eweadnd` when the socket is missing (skipped in mock mode) |
+| `update_check` | – | `Availability` | GitHub Releases lookup; fields: `state` (`up_to_date` / `available` / `no_releases`), `current_version`, `latest_version`, `tag`, `notes`, `url`, `assets` |
+| `update_install` | – | `{ updated, version, previous_version, restart_required, detail }` | downloads the release tarball, verifies `SHA256SUMS`, replaces the binaries and restarts the daemon; no-op when `updated: false` |
+| `restart_app` | – | – | relaunch the GUI process (used after installing an update) |
 | `theme_set_override` | `{ mode }` | `{ ok, effective }` | `auto` / `light` / `dark`; persisted in settings |
 | `open_url` | `{ url }` | `{ ok }` | only `https://` links from the about page |
 

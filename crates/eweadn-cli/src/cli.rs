@@ -98,8 +98,39 @@ pub enum Commands {
     Api,
     /// Stream daemon events as JSON lines (debugging).
     Subscribe,
+    /// Check for or install updates from GitHub releases.
+    Update {
+        #[command(subcommand)]
+        command: UpdateCommand,
+    },
     /// Print version information.
     Version,
+}
+
+/// Update subcommands.
+#[derive(Debug, Subcommand)]
+pub enum UpdateCommand {
+    /// Compare the installed version with the latest GitHub release.
+    Check {
+        /// GitHub repository in owner/name form (default: Betlund/EWEADN_Driver).
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Download, verify and install the latest release.
+    Install {
+        /// GitHub repository in owner/name form (default: Betlund/EWEADN_Driver).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Install into this directory instead of the current binary directory.
+        #[arg(long, value_name = "PATH")]
+        dir: Option<PathBuf>,
+        /// Skip daemon restart after installing.
+        #[arg(long)]
+        no_restart: bool,
+        /// Answer yes to the replacement confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// Device subcommands.

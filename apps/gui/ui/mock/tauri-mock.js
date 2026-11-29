@@ -18,6 +18,8 @@ const params = new URLSearchParams(location.search);
 const previewTheme = params.get("theme");
 const previewDisconnected = params.get("disconnected") === "1";
 const previewDaemonOff = params.get("daemon") === "off";
+const previewUpdate = params.get("update") === "available";
+const APP_VERSION = "0.2.0";
 
 // ---------------------------------------------------------------------------
 // seed state
@@ -155,6 +157,7 @@ const profiles = [
 ];
 
 const state = {
+  updateInstalled: false,
   daemonOn: !previewDaemonOff,
   deviceConnected: !previewDisconnected,
   profiles,
@@ -280,7 +283,7 @@ function daemonObj() {
   }
   return {
     running: true,
-    version: "0.1.0",
+    version: APP_VERSION,
     pid: 4242,
     uptime_s: 128 + Math.floor((now() - T) / 1000),
     socket_path: SOCKET_PATH,
@@ -455,8 +458,8 @@ async function activateProfile(id) {
 const commands = {
   async app_info() {
     return {
-      version: "0.1.0",
-      daemon_version: state.daemonOn ? "0.1.0" : null,
+      version: APP_VERSION,
+      daemon_version: state.daemonOn ? "0.2.0" : null,
       socket_path: state.daemonOn ? SOCKET_PATH : null,
       config_path: CONFIG_PATH,
       http_addr: state.settings.http.enabled
@@ -710,6 +713,66 @@ const commands = {
     emitSnapshot();
     emitTheme();
     return { ok: true, effective: effectiveTheme() };
+  },
+
+  async update_check() {
+    await delay(600);
+    if (previewUpdate && !state.updateInstalled) {
+      return {
+        state: "available",
+        current_version: APP_VERSION,
+        latest_version: "0.3.0",
+        tag: "v0.3.0",
+        name: "EWEADN 0.3.0",
+        notes: "示例更新：新增灯效预设分享与更快的方案切换。",
+        url: "https://github.com/Betlund/EWEADN_Driver/releases/tag/v0.3.0",
+        published_at: new Date(now() - 36 * 3600_000).toISOString(),
+        assets: [
+          {
+            name: "eweadn-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
+            browser_download_url: "https://example.invalid/eweadn-0.3.0.tar.gz",
+            size: 18_500_000,
+          },
+          { name: "SHA256SUMS", browser_download_url: "https://example.invalid/SHA256SUMS", size: 128 },
+        ],
+      };
+    }
+    return {
+      state: "up_to_date",
+      current_version: APP_VERSION,
+      latest_version: state.updateInstalled ? "0.3.0" : APP_VERSION,
+      tag: state.updateInstalled ? "v0.3.0" : `v${APP_VERSION}`,
+      name: "EWEADN X87",
+      notes: null,
+      url: "https://github.com/Betlund/EWEADN_Driver/releases",
+      published_at: null,
+      assets: [],
+    };
+  },
+
+  async update_install() {
+    await delay(900);
+    if (!previewUpdate) {
+      return { updated: false, state: "up_to_date", current_version: APP_VERSION };
+    }
+    state.updateInstalled = true;
+    emitToast("success", "更新已安装，重启控制面板后生效");
+    return {
+      updated: true,
+      version: "0.3.0",
+      previous_version: APP_VERSION,
+      tag: "v0.3.0",
+      target_dir: "/home/user/.local/bin",
+      installed: ["eweadn", "eweadnd", "eweadn-gui"],
+      daemon_restarted: true,
+      restart_required: true,
+      detail: "已更新到 0.3.0，重启控制面板后生效",
+    };
+  },
+
+  async restart_app() {
+    emitToast("info", "预览模式不会真正重启；真实应用会重新启动");
+    return { ok: true };
   },
 
   async open_url({ url } = {}) {

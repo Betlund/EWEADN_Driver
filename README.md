@@ -42,7 +42,10 @@
   页面操作乐观更新 + 事件推送，不做轮询。
 - **零第三方 HID 依赖**：直接操作 `/dev/hidrawN`（poll 超时、report id、flock 独占），
   不依赖 libusb/libudev/hidapi。
-- **可测试性**：内置完整固件模拟器；107 个 Rust 单元测试 + 36 项端到端测试，全部无需硬件。
+- **GitHub Releases 自动更新**：GUI 设置页「软件更新」与 `eweadn update check/install`
+  从 GitHub 下载发布包，校验 SHA-256 后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`；
+  推送 `v*` 标签由 GitHub Actions 自动构建发布。
+- **可测试性**：内置完整固件模拟器；130 个 Rust 单元测试与 36 项端到端测试全部无需硬件。
 
 ## 支持设备
 
@@ -70,7 +73,8 @@
 ### 1. 构建
 
 ```bash
-git clone <repo> EWEADN_Driver && cd EWEADN_Driver
+git clone https://github.com/Betlund/EWEADN_Driver.git EWEADN_Driver
+cd EWEADN_Driver
 CARGO_HOME=$PWD/.cargo-home cargo build --release
 ```
 
@@ -117,7 +121,7 @@ eweadn-gui         # 打开图形界面
 | **按键映射** | 点击任意物理键，从 120 个键盘动作 / 17 个媒体动作 / 7 个鼠标动作 / 153 个厂商功能 / 4 种 SOCD 中选择（SOCD 需要成对设置，如 A + D）；单键或全部恢复出厂；Fn 键由固件固定 |
 | **灯效** | 22 种灯效动画预览、主/副色、幻彩模式、亮度/速度 1–5 档、方向、心动时刻子模式；修改只保存到方案，点「应用到键盘」后写入 |
 | **性能** | 回报率 125/250/500/1000 Hz、消抖 1–5 档、无线休眠 0–30 分钟、Win 锁、Windows/macOS 模式；修改保存到方案，点「应用到键盘」写入；恢复出厂需输入 RESET 确认 |
-| **设置** | 主题（跟随系统/浅色/深色）、开机自启动与服务控制、socket/HTTP/token 信息、全部方案导入导出、关于 |
+| **设置** | 主题（跟随系统/浅色/深色）、开机自启动与服务控制、socket/HTTP/token 信息、全部方案导入导出、GitHub 软件更新、关于 |
 
 ### 命令行
 
@@ -159,6 +163,21 @@ eweadn service status
 
 `--mock` 可让 CLI 自动拉起一个模拟守护进程（独立 socket 与配置文件）：
 `eweadn --mock status`。
+
+### 更新
+
+发布包由 GitHub Actions 在推送 `v*` 标签时自动构建，包含
+`eweadn-<version>-x86_64-unknown-linux-gnu.tar.gz` 和 `SHA256SUMS`。
+
+```bash
+eweadn update check            # 只检查 GitHub 上的最新版本
+eweadn update install --yes    # 下载、校验、替换二进制并重启守护进程
+```
+
+GUI：设置 → 软件更新 → 检查更新 → 下载并安装 → 重启界面。
+
+更新只替换三个可执行文件；udev/systemd/desktop 等打包文件有变化时仍需重新运行
+`./install.sh`。自更新需要系统里有 `curl`、`tar`、`sha256sum`，并能访问 GitHub。
 
 ### HTTP API
 
@@ -212,7 +231,10 @@ Bearer token，浏览器跨源请求默认拒绝。
 | 稳定设备链接 | `/dev/eweadn-hidraw` |
 
 环境变量覆盖：`EWEADN_SOCKET`、`EWEADN_CONFIG`、`EWEADN_RUNTIME_DIR`、
-`EWEADN_LOG`（日志级别）、`EWEADN_MOCK=1`（模拟模式）。
+`EWEADN_LOG`（日志级别）、`EWEADN_MOCK=1`（模拟模式）；
+`EWEADN_UPDATE_REPO`（默认 `Betlund/EWEADN_Driver`）、`EWEADN_UPDATE_API`
+（GitHub API 根地址，镜像/测试用）、`EWEADN_UPDATE_TOKEN`/`GITHUB_TOKEN`
+（私有仓库或更高 API 限额）。
 
 ## 主题跟随
 
@@ -241,6 +263,8 @@ Bearer token，浏览器跨源请求默认拒绝。
   提供编辑器；GUI 暂不提供自定义灯色编辑。
 - 2.4G 模式偶发丢包由重试与「不完整数据不写回」保护处理；切换方案时若设备离线，
   会在下次连接时自动补齐。
+- 自动更新仅替换可执行文件，且依赖 GitHub Releases 与 `curl`/`tar`/`sha256sum`；
+  没有 Release 或网络不可达时会在界面/CLI 明确报错，不影响已安装版本。
 
 ## 开发
 

@@ -1,11 +1,14 @@
-# Changelog
-
-本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
-
-## [Unreleased]
+## [0.2.0] - 2026-11-29
 
 ### 新增
 
+- **GitHub Releases 自动更新**：`eweadn update check/install` 与 GUI 设置页
+  「软件更新」。更新会下载 `eweadn-<version>-x86_64-unknown-linux-gnu.tar.gz`，
+  校验同 Release 中的 `SHA256SUMS`，然后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`
+  并重启守护进程；安装后提示重启控制面板。
+- **发布流水线**：`scripts/package-release.sh` 生成发布包与校验文件；
+  `.github/workflows/release.yml` 在推送 `v*` 标签时由 GitHub Actions 构建并发布
+  Release 资产（版本号与 tag 不一致会失败）。
 - 方案切换改为「先选择、后应用」：点击顶栏下拉、概览方案卡片或配置方案卡片
   只切换当前查看/编辑的方案，不再立即写键盘；必须点「应用到键盘」才会下发。
   已写入的方案显示「已写入键盘」，选中但未应用的方案显示「未应用」，各页面
@@ -30,9 +33,6 @@
 - 修复 udev 规则匹配：`ATTRS{bInterfaceNumber}` 写在厂商属性之后永远无法匹配，导致
   `/dev/eweadn-hidraw` 稳定链接不生成；改用 `ENV{HID_ID}` / `ENV{HID_PHYS}` 匹配
   （已在真机 HID 描述符上用 `udevadm test` 验证）。
-
-### 修复
-
 - 有线连接时电量显示 0%：X87 固件 1.23 在有线模式下把 `battery_level` 字节报成 0，
   且 USB 供电本身不提供电池容量。驱动新增 `battery_percent`：只在无线模式下
   有值，USB 下为 `null`。GUI 有线时显示「USB 供电 · 电量不可读」（不再出现 0%
@@ -50,6 +50,12 @@
   （切换游戏方案灯效、改回报率、保存后写入键盘）。
 - 前端截图/交互验收脚本移入 `scripts/ui-verify.mjs`（此前位于被忽略的
   `.preview/` 目录），便于在仓库内复现验证。
+
+### 变更
+
+- 版本号提升到 `0.2.0`；仓库地址与更新源统一为
+  `https://github.com/Betlund/EWEADN_Driver`。
+- 更新检查仅在你显式点击/执行时访问 GitHub，不发送设备或配置数据。
 
 ## [0.1.0] - 2026-11-28
 

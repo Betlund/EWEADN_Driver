@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::cli::{
     Cli, Commands, DaemonCommand, DeviceCommand, KeysCommand, LedCommand, PerformanceCommand,
-    ProfilesCommand, ServiceCommand,
+    ProfilesCommand, ServiceCommand, UpdateCommand,
 };
 use crate::client::{self, CliError, Client};
 use crate::names;
@@ -78,6 +78,7 @@ pub fn dispatch(context: &Context, command: Commands) -> Result<(), CliError> {
         Commands::Doctor => doctor(context),
         Commands::Api => api(context),
         Commands::Subscribe => subscribe(context),
+        Commands::Update { command } => update(context, command),
         Commands::Version => version(context),
     }
 }
@@ -1982,6 +1983,162 @@ fn battery_text(info: &Value) -> String {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// update
+// ---------------------------------------------------------------------------
+
+fn update(context: &Context, command: UpdateCommand) -> Result<(), CliError> {
+    match command {
+        UpdateCommand::Check { repo } => update_check(context, repo),
+        UpdateCommand::Install {
+            repo,
+            dir,
+            no_restart,
+            yes,
+        } => update_install(context, repo, dir, no_restart, yes),
+    }
+}
+
+fn update_check(context: &Context, repo: Option<String>) -> Result<(), CliError> {
+    let repo = repo.unwrap_or_else(eweadn_update::repo);
+    let availability = eweadn_update::check(&repo, eweadn_update::current_version())
+        .map_err(|error| CliError::other(error.to_string()))?;
+    let value = serde_json::to_value(&availability)
+        .map_err(|error| CliError::other(format!("无法序列化更新信息: {error}")))?;
+    if context.output.json {
+        let mut value = value;
+        if let Value::Object(ref mut map) = value {
+            map.insert("repo".to_string(), Value::String(repo));
+        }
+        context.output.print_json(&value);
+        return Ok(());
+    }
+    let output = &context.output;
+    output.heading("软件更新");
+    output.kv("仓库", repo);
+    output.kv("当前版本", availability.current_version.clone());
+    match availability.state {
+        eweadn_update::UpdateState::NoReleases => {
+            output.warn("该仓库尚未发布任何 Release，暂时无法通过 GitHub 更新");
+        }
+        eweadn_update::UpdateState::UpToDate => {
+            output.success(&format!(
+                "已是最新版本{}",
+                availability
+                    .latest_version
+                    .as_deref()
+                    .map(|version| format!("（{version}）"))
+                    .unwrap_or_default()
+            ));
+        }
+        eweadn_update::UpdateState::Available => {
+            output.warn(&format!(
+                "发现新版本 {}（当前 {}）",
+                availability.latest_version.as_deref().unwrap_or("?"),
+                availability.current_version
+            ));
+            if let Some(url) = &availability.url {
+                output.kv("发布页", url);
+            }
+            for asset in &availability.assets {
+                output.kv("资产", &asset.name);
+            }
+            output.line("");
+            output.line("安装更新：eweadn update install --yes");
+        }
+    }
+    Ok(())
+}
+
+fn update_install(
+    context: &Context,
+    repo: Option<String>,
+    dir: Option<PathBuf>,
+    no_restart: bool,
+    yes: bool,
+) -> Result<(), CliError> {
+    if !yes {
+        return Err(CliError::other(
+            "更新会替换当前的 eweadn / eweadnd / eweadn-gui；确认后请加 --yes",
+        ));
+    }
+    let repo = repo.unwrap_or_else(eweadn_update::repo);
+    let availability = eweadn_update::check(&repo, eweadn_update::current_version())
+        .map_err(|error| CliError::other(error.to_string()))?;
+    if !availability.available() {
+        if context.output.json {
+            context.output.print_json(&serde_json::json!({
+                "repo": repo,
+                "updated": false,
+                "state": availability.state,
+                "current_version": availability.current_version,
+                "latest_version": availability.latest_version,
+            }));
+        } else {
+            context.output.success("已经是最新版本，无需更新");
+        }
+        return Ok(());
+    }
+    if !context.output.json {
+        context.output.line(format!(
+            "正在下载并校验 {}（当前 {}）…",
+            availability.latest_version.as_deref().unwrap_or("?"),
+            availability.current_version
+        ));
+    }
+    let report = eweadn_update::install(&availability, dir.as_deref())
+        .map_err(|error| CliError::other(error.to_string()))?;
+
+    let mut restart_message = None;
+    if !no_restart {
+        restart_message = Some(restart_daemon_after_update(context)?);
+    }
+    if context.output.json {
+        context.output.print_json(&serde_json::json!({
+            "repo": repo,
+            "updated": true,
+            "version": report.version,
+            "previous_version": report.previous_version,
+            "tag": report.tag,
+            "target_dir": report.target_dir,
+            "installed": report.installed,
+            "daemon_restart": restart_message,
+        }));
+    } else {
+        context.output.success(&format!(
+            "已安装 {}（原 {}）到 {}",
+            report.version, report.previous_version, report.target_dir
+        ));
+        if let Some(message) = restart_message {
+            context.output.success(&message);
+        } else {
+            context.output.warn("已跳过守护进程重启（--no-restart）");
+        }
+        context
+            .output
+            .line("桌面界面需要关闭后重新打开才能使用新版本。");
+    }
+    Ok(())
+}
+
+fn restart_daemon_after_update(context: &Context) -> Result<String, CliError> {
+    if systemd_unit_installed() {
+        run_systemctl(&["restart", SERVICE_UNIT])?;
+        wait_for_daemon(&context.socket, Duration::from_secs(12))?;
+        return Ok("已重启 systemd 用户服务 eweadnd".to_string());
+    }
+    if client::probe(&context.socket) {
+        let _ = client::call_once(&context.socket, "daemon_shutdown", Value::Null);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && client::probe(&context.socket) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    spawn_daemon_process(context)?;
+    wait_for_daemon(&context.socket, Duration::from_secs(10))?;
+    Ok("已重启守护进程".to_string())
 }
 
 // ---------------------------------------------------------------------------

@@ -382,6 +382,42 @@ async function main() {
   const { errors: daemonErrors, failed: daemonFailed } = cdp.takeErrors();
   record("state:daemon-off", { daemonDownText, errors: daemonErrors, failed: daemonFailed });
 
+  // --- software update card ------------------------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=settings&update=available`);
+  await sleep(900);
+  await cdp.evaluate(`(() => {
+    const btn = [...document.querySelectorAll('.settings-card button')]
+      .find((item) => item.textContent.includes('检查更新'));
+    btn?.click();
+    return Boolean(btn);
+  })()`);
+  await sleep(1200);
+  const updateAvailableText = await cdp.evaluate(
+    "document.body.innerText.includes('发现新版本')"
+  );
+  await cdp.screenshot("settings-update-dark");
+  await cdp.evaluate(`(() => {
+    const btn = [...document.querySelectorAll('.settings-card button')]
+      .find((item) => item.textContent.includes('下载并安装'));
+    btn?.click();
+    return Boolean(btn);
+  })()`);
+  await sleep(1600);
+  const updateInstalledText = await cdp.evaluate(
+    "document.body.innerText.includes('更新已安装')"
+  );
+  const updateRestartVisible = await cdp.evaluate(
+    "document.body.innerText.includes('重启界面')"
+  );
+  const { errors: updateErrors, failed: updateFailed } = cdp.takeErrors();
+  record("interaction:update", {
+    updateAvailableText,
+    updateInstalledText,
+    updateRestartVisible,
+    errors: updateErrors,
+    failed: updateFailed,
+  });
+
   // --- profile quick switch menu -----------------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=overview`);
   await cdp.click(".profile-switch-btn");
