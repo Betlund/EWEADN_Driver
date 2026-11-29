@@ -15,7 +15,7 @@ import { h, toast, isOverlayOpen } from "../dom.js";
 import { icon } from "../icons.js";
 import { createKeyboardBoard } from "../board.js";
 import { lightingMode, pollingRates } from "../catalog.js";
-import { errorText, relativeTime } from "../format.js";
+import { batteryInfo, errorText, relativeTime } from "../format.js";
 import { batteryBar, emptyState, metricTile, profileAvatar, profileDot } from "../components.js";
 
 const TRANSPORT = { wired: "USB 有线", bluetooth: "蓝牙", "2.4g": "2.4 GHz 无线" };
@@ -79,6 +79,7 @@ export function createOverviewPage() {
     keysToken += 1;
     board = null;
 
+    const batteryState = ready && info ? batteryInfo(info) : null;
     const statusChips = h(
       "div",
       { class: "hero-status" },
@@ -91,7 +92,9 @@ export function createOverviewPage() {
             daemonDown ? "守护进程未运行" : "未检测到键盘"
           ),
       ready && info ? h("span", { class: "chip" }, icon("usb", { size: 12 }), TRANSPORT[device.transport] || info.work_mode_name || "USB") : null,
-      ready && info ? h("span", { class: "chip" }, icon("battery", { size: 12 }), `${Math.round(info.battery_level)}%`) : null,
+      ready && info
+        ? h("span", { class: "chip" }, icon("battery", { size: 12 }), batteryState.short)
+        : null,
       info?.firmware_version ? h("span", { class: "chip chip--outline" }, `固件 ${info.firmware_version}`) : null
     );
 
@@ -145,13 +148,28 @@ export function createOverviewPage() {
           { style: { display: "flex", alignItems: "baseline", gap: "8px" } },
           h("span", {
             class: "hero-battery-note",
-            text: info ? info.charge_status_name === "charging" ? "正在充电" : "电池健康" : "未读取",
+            text: batteryState ? batteryState.note : "未读取",
           })
         )
       ),
-      ready && info
-        ? batteryBar(info.battery_level, info.battery_level <= 15 ? "critical" : info.battery_level <= 35 ? "low" : "ok")
-        : h("div", { class: "battery" }, h("div", { class: "battery-track" }), h("span", { class: "hero-battery-value", text: "—" }))
+      ready && info && batteryState.percent != null
+        ? batteryBar(
+            batteryState.percent,
+            batteryState.tone === "critical" ? "critical" : batteryState.tone === "low" ? "low" : "ok"
+          )
+        : h(
+            "div",
+            { class: "battery", role: "img", "aria-label": batteryState ? batteryState.note : "电量未读取" },
+            h(
+              "div",
+              { class: "battery-track" },
+              h("div", {
+                class: "battery-fill",
+                style: { width: batteryState?.percent != null ? `${batteryState.percent}%` : "0%" },
+              })
+            ),
+            h("span", { class: "hero-battery-value", text: batteryState ? batteryState.short : "—" })
+          )
     );
 
     const heroActions = daemonDown

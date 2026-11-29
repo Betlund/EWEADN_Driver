@@ -82,8 +82,15 @@ pub struct DeviceInfo {
     pub work_mode: u8,
     /// Human readable transport mode.
     pub work_mode_name: String,
-    /// Battery percentage (0..=100), only meaningful on wireless transports.
+    /// Raw battery level byte reported by the firmware (0..=100).
+    ///
+    /// Wired firmware often reports `0` here even when the battery is full, so
+    /// use `battery_percent` for display purposes.
     pub battery_level: u8,
+    /// Normalized battery percentage for display: `Some(100)` when the firmware
+    /// reports a full charge even though the raw level byte is 0, `None` when the
+    /// value is unknown (e.g. wired USB without battery telemetry).
+    pub battery_percent: Option<u8>,
     /// Charging state: 0 idle, 1 charging, 2 full.
     pub charge_status: u8,
     /// Human readable charging state.
@@ -130,6 +137,15 @@ impl DeviceInfo {
         let work_mode = payload[16];
         let battery_level = payload[17];
         let charge_status = payload[18];
+        let battery_percent = if charge_status == 2 {
+            // "Full" is authoritative; wired firmware commonly leaves the
+            // percentage byte at zero.
+            Some(100)
+        } else if battery_level > 0 {
+            Some(battery_level.min(100))
+        } else {
+            None
+        };
         let axis_info = u16::from_le_bytes([payload[20], payload[21]]);
         let tft_max_frames = u16::from_le_bytes([payload[22], payload[23]]);
         let gif_max_frames = u16::from_le_bytes([payload[24], payload[25]]);
@@ -144,6 +160,7 @@ impl DeviceInfo {
             work_mode,
             work_mode_name: work_mode_name(work_mode).to_string(),
             battery_level,
+            battery_percent,
             charge_status,
             charge_status_name: charge_status_name(charge_status).to_string(),
             axis_info,
@@ -550,9 +567,39 @@ mod tests {
         assert_eq!(info.work_mode, 2);
         assert_eq!(info.work_mode_name, "2.4G");
         assert_eq!(info.battery_level, 87);
+        assert_eq!(info.battery_percent, Some(87));
         assert_eq!(info.charge_status_name, "charging");
         assert_eq!(info.axis_info, 0x1234);
         assert!(info.firmware_healthy());
+    }
+
+    #[test]
+    fn full_charge_overrides_zero_battery_byte() {
+        // Wired firmware 1.23 reports battery_level=0 + charge_status=full.
+        let mut payload = device_info_payload();
+        payload[17] = 0;
+        payload[18] = 2;
+        let info = DeviceInfo::decode(&payload).unwrap();
+        assert_eq!(info.battery_percent, Some(100));
+        assert_eq!(info.charge_status_name, "full");
+    }
+
+    #[test]
+    fn unknown_battery_is_none() {
+        let mut payload = device_info_payload();
+        payload[17] = 0;
+        payload[18] = 0;
+        let info = DeviceInfo::decode(&payload).unwrap();
+        assert_eq!(info.battery_percent, None);
+    }
+
+    #[test]
+    fn battery_level_is_clamped_to_one_hundred() {
+        let mut payload = device_info_payload();
+        payload[17] = 200;
+        payload[18] = 0;
+        let info = DeviceInfo::decode(&payload).unwrap();
+        assert_eq!(info.battery_percent, Some(100));
     }
 
     #[test]

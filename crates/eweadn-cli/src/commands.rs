@@ -143,13 +143,7 @@ fn status(context: &Context) -> Result<(), CliError> {
                 "{} · 固件 {} · {}",
                 text(&info["model"], "?"),
                 text(&info["firmware_version"], "?"),
-                info.get("battery_level")
-                    .and_then(Value::as_u64)
-                    .map(|level| format!(
-                        "电量 {level}% ({})",
-                        text(&info["charge_status_name"], "?")
-                    ))
-                    .unwrap_or_else(|| text(&info["work_mode_name"], "USB"))
+                battery_text(&Value::Object(info.clone()))
             ),
         );
     } else if let Some(detail) = device["detail"].as_str() {
@@ -305,16 +299,7 @@ fn print_device(output: &Output, device: &Value) {
         output.kv("型号", text(&info["model"], "?"));
         output.kv("固件版本", text(&info["firmware_version"], "?"));
         output.kv("工作模式", text(&info["work_mode_name"], "?"));
-        output.kv(
-            "电量",
-            format!(
-                "{}% ({})",
-                info.get("battery_level")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                text(&info["charge_status_name"], "?")
-            ),
-        );
+        output.kv("电量", battery_text(&Value::Object(info.clone())));
         output.kv(
             "固件状态",
             if info.get("firmware_status").and_then(Value::as_u64) == Some(0) {
@@ -1954,6 +1939,53 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         output.success("一切正常，驱动已就绪");
     }
     Ok(())
+}
+
+/// Human readable battery / power state.
+///
+/// Wired firmware often reports `battery_level=0` together with
+/// `charge_status=full`; `battery_percent` from the daemon normalizes that to
+/// 100 and this helper turns it into user facing text.
+fn battery_text(info: &Value) -> String {
+    let full = info.get("charge_status").and_then(Value::as_u64) == Some(2);
+    let charging = info.get("charge_status").and_then(Value::as_u64) == Some(1);
+    let wired = info.get("work_mode").and_then(Value::as_u64) == Some(0);
+    let level = info
+        .get("battery_percent")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            if full {
+                Some(100)
+            } else {
+                info.get("battery_level")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value > 0)
+            }
+        })
+        .map(|value| value.min(100));
+    if full {
+        return if wired {
+            "已充满 · USB 供电".to_string()
+        } else {
+            "已充满".to_string()
+        };
+    }
+    if charging {
+        return match level {
+            Some(level) => format!("充电中 · {level}%"),
+            None => "充电中".to_string(),
+        };
+    }
+    if wired {
+        return match level {
+            Some(level) => format!("{level}% · USB 供电"),
+            None => "USB 供电".to_string(),
+        };
+    }
+    match level {
+        Some(level) => format!("{level}%"),
+        None => "未读取".to_string(),
+    }
 }
 
 // ---------------------------------------------------------------------------

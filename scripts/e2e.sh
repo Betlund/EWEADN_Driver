@@ -108,7 +108,7 @@ expect_contains "$(cli discover)" "hidraw" "discover 能列出真实 sysfs 设�
 
 step "配置方案管理"
 LIST="$(cli profiles list)"
-expect_contains "$LIST" "游戏方案" "存在预置方案"
+expect_contains "$LIST" "CS模式" "存在预置方案"
 CREATED="$(cli --json profiles create 'E2E 测试' --color '#00FF88')"
 PROFILE_ID="$(printf '%s' "$CREATED" | sed -n 's/.*"id": "\(p_[0-9a-f]*\)".*/\1/p' | head -1)"
 if [[ -n "$PROFILE_ID" ]]; then ok "创建方案 $PROFILE_ID"; else fail "创建方案失败: $CREATED"; fi
@@ -133,17 +133,17 @@ expect_contains "$(curl -s "http://127.0.0.1:$HTTP_PORT/v1/catalog")" '"lighting
 
 step "方案切换速度"
 START_MS="$(date +%s%N)"
-cli profiles use 游戏方案 >/dev/null
+cli profiles use CS模式 >/dev/null
 END_MS="$(date +%s%N)"
 DURATION_MS=$(( (END_MS - START_MS) / 1000000 ))
-if [[ $DURATION_MS -lt 3000 ]]; then ok "切换到游戏方案耗时 ${DURATION_MS}ms (<3000ms)"; else fail "方案切换过慢: ${DURATION_MS}ms"; fi
-expect_contains "$(cli status)" "游戏方案" "切换后当前方案为游戏方案"
-expect_contains "$(cli --json device keys)" '"mode": 4' "游戏方案的 SOCD 已写入"
+if [[ $DURATION_MS -lt 3000 ]]; then ok "切换到CS模式耗时 ${DURATION_MS}ms (<3000ms)"; else fail "方案切换过慢: ${DURATION_MS}ms"; fi
+expect_contains "$(cli status)" "CS模式" "切换后当前方案为CS模式"
+expect_contains "$(cli --json device keys)" '"mode": 4' "CS模式的 SOCD 已写入"
 
 step "配置持久化"
 stop_daemon
 start_daemon
-expect_contains "$(cli status)" "游戏方案" "重启后仍为游戏方案"
+expect_contains "$(cli status)" "CS模式" "重启后仍为CS模式"
 expect_contains "$(cli profiles list)" "E2E 测试" "重启后方案列表保留"
 ok "守护进程重启后配置持久化"
 

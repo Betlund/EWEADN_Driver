@@ -324,9 +324,12 @@ function deviceObj() {
       product: 5,
       work_mode: 0,
       work_mode_name: "USB",
-      battery_level: 100,
-      charge_status: 0,
-      charge_status_name: "idle",
+      // Mirrors the real wired X87 1.23 firmware: level byte is 0 while the
+      // charge state says full; the backend normalizes this to 100%.
+      battery_level: 0,
+      battery_percent: 100,
+      charge_status: 2,
+      charge_status_name: "full",
       axis_info: 0,
       tft_max_frames: 0,
       gif_max_frames: 0,

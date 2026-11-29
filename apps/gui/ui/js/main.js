@@ -25,7 +25,7 @@ import {
   onClickOutside,
 } from "./dom.js";
 import { brandMark, icon, logoWordmark } from "./icons.js";
-import { errorText } from "./format.js";
+import { batteryInfo, errorText } from "./format.js";
 import { createOverviewPage } from "./pages/overview.js";
 import { createProfilesPage } from "./pages/profiles.js";
 import { createKeymapPage } from "./pages/keymap.js";
@@ -167,7 +167,8 @@ function updateSidebar() {
       ? `${transportLabel(device)} 已连接`
       : "未检测到设备";
   const tone = daemonDown ? "dot--danger" : ready ? "dot--success" : "dot--warning";
-  const battery = ready && device.info ? `${Math.round(device.info.battery_level)}%` : "—";
+  const batteryState = ready && device.info ? batteryInfo(device.info) : null;
+  const battery = batteryState ? batteryState.short : "—";
 
   if (refs.devicePill) {
     refs.devicePill.replaceChildren(
@@ -180,7 +181,10 @@ function updateSidebar() {
       ),
       h("span", { class: "device-pill-battery", text: battery })
     );
-    refs.devicePill.setAttribute("aria-label", `${name}，${stateText}，电量 ${battery}`);
+    refs.devicePill.setAttribute(
+      "aria-label",
+      `${name}，${stateText}，${batteryState ? `电量 ${batteryState.note}` : "电量未知"}`
+    );
   }
 
   if (refs.previewNote) {
