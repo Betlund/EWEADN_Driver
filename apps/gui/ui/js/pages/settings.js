@@ -407,7 +407,7 @@ export function createSettingsPage() {
       serviceRow(
         "当前版本",
         "通过 GitHub Releases 更新 eweadn / eweadnd / eweadn-gui，下载后校验 SHA-256。",
-        h("span", { class: "code-inline", text: `v${a.version || "0.2.0"}` }),
+        h("span", { class: "code-inline", text: `v${a.version || "0.2.1"}` }),
         h(
           "button",
           {
@@ -555,7 +555,7 @@ export function createSettingsPage() {
             "div",
             { class: "about-name-block" },
             h("div", { class: "about-name", text: "EWEADN X87 控制中心" }),
-            h("div", { class: "about-version", text: `v${a.version || "0.2.0"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
+            h("div", { class: "about-version", text: `v${a.version || "0.2.1"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
           ),
           h("span", { class: `chip ${a.mock ? "chip--warning" : "chip--success"}`, style: { marginLeft: "auto" } }, a.mock ? "预览模式 · Mock 后端" : "真实后端已连接")
         ),

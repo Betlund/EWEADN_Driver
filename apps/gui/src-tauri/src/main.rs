@@ -45,6 +45,7 @@ fn main() {
             commands::settings_update,
             commands::device_read_state,
             commands::device_set_led,
+            commands::lighting_set_enabled,
             commands::device_set_game_mode,
             commands::device_factory_reset,
             commands::service_status,

@@ -193,17 +193,18 @@ pub fn handle(daemon: &Daemon, request: &Request) -> Response {
             call(daemon, "device_factory_reset", params)
         }
         ("GET", [v1, led]) if v1 == "v1" && led == "led" => {
-            match daemon.dispatch("device_state", Value::Null) {
-                Ok(device) => Response::ok(json!({
-                    "led": device.pointer("/device/hardware/led").cloned().unwrap_or(Value::Null)
-                })),
-                Err(error) => Response::error(503, error),
-            }
+            call(daemon, "lighting_state", Value::Null)
         }
         ("POST", [v1, led]) if v1 == "v1" && led == "led" => match request.json_body::<Value>() {
             Ok(body) => call(daemon, "device_set_led", json!({ "led": body })),
             Err(error) => Response::error(400, error),
         },
+        ("POST", [v1, led, action]) if v1 == "v1" && led == "led" && action == "off" => {
+            call(daemon, "lighting_set_enabled", json!({ "enabled": false }))
+        }
+        ("POST", [v1, led, action]) if v1 == "v1" && led == "led" && action == "on" => {
+            call(daemon, "lighting_set_enabled", json!({ "enabled": true }))
+        }
         ("GET", [v1, performance]) if v1 == "v1" && performance == "performance" => {
             match daemon.dispatch("device_state", Value::Null) {
                 Ok(device) => Response::ok(json!({
@@ -358,8 +359,10 @@ fn index() -> Value {
             {"method": "POST",  "path": "/v1/device/refresh", "description": "从键盘重新读取状态"},
             {"method": "GET",   "path": "/v1/device/keys", "description": "读取完整 128 槽按键表"},
             {"method": "POST",  "path": "/v1/device/factory-reset?confirm=true", "description": "恢复出厂设置"},
-            {"method": "GET",   "path": "/v1/led", "description": "读取灯效"},
-            {"method": "POST",  "path": "/v1/led", "description": "写入灯效（body 为 LedEffect）"},
+            {"method": "GET",   "path": "/v1/led", "description": "读取灯效（实际硬件 / 方案 / 外部关闭状态）"},
+            {"method": "POST",  "path": "/v1/led", "description": "写入灯效（body 为 LedEffect，同时清除外部关闭状态）"},
+            {"method": "POST",  "path": "/v1/led/off", "description": "外部关闭灯效（不改方案；重连/自动应用仍保持关闭）"},
+            {"method": "POST",  "path": "/v1/led/on", "description": "恢复当前方案的灯效"},
             {"method": "GET",   "path": "/v1/performance", "description": "读取性能配置"},
             {"method": "POST",  "path": "/v1/performance", "description": "写入性能配置"},
             {"method": "GET",   "path": "/v1/profiles", "description": "列出配置方案"},
@@ -568,6 +571,56 @@ mod tests {
         assert_eq!(led.body["hardware"]["led"]["mode"], 7);
         let read = handle(&daemon, &request("GET", "/v1/led"));
         assert_eq!(read.body["led"]["rgb"]["g"], 2);
+        assert_eq!(read.body["lighting_disabled"], false);
+        assert_eq!(read.body["profile_led"]["mode"], 1);
+
+        // External lighting override: off keeps the profile untouched but
+        // survives reconnects/apply-on-connect until /on.
+        let off = handle(&daemon, &request("POST", "/v1/led/off"));
+        assert_eq!(off.status, 200, "{:?}", off.body);
+        assert_eq!(off.body["lighting_disabled"], true);
+        assert_eq!(off.body["hardware"]["led"]["mode"], 0);
+        let read = handle(&daemon, &request("GET", "/v1/led"));
+        assert_eq!(read.body["lighting_disabled"], true);
+        assert_eq!(read.body["led"]["mode"], 0);
+        assert_eq!(read.body["profile_led"]["mode"], 1);
+
+        let on = handle(&daemon, &request("POST", "/v1/led/on"));
+        assert_eq!(on.status, 200, "{:?}", on.body);
+        assert_eq!(on.body["lighting_disabled"], false);
+        assert_eq!(on.body["hardware"]["led"]["mode"], 1);
+
+        // A direct LED write also clears the external override.
+        let _ = handle(&daemon, &request("POST", "/v1/led/off"));
+        let direct = handle(
+            &daemon,
+            &json_request(
+                "POST",
+                "/v1/led",
+                r#"{"mode":7,"rgb":{"r":1,"g":2,"b":3},"secondary_rgb":{"r":0,"g":0,"b":0},
+                    "color_mode":0,"brightness":3,"speed":4,"backward":false,"effect_mode_type":0}"#,
+            ),
+        );
+        assert_eq!(direct.status, 200, "{:?}", direct.body);
+        let read = handle(&daemon, &request("GET", "/v1/led"));
+        assert_eq!(read.body["lighting_disabled"], false);
+        assert_eq!(read.body["led"]["mode"], 7);
+
+        // Manually activating a profile is an explicit user action and must
+        // clear the external override again.
+        let _ = handle(&daemon, &request("POST", "/v1/led/off"));
+        let status = handle(&daemon, &request("GET", "/v1/status"));
+        let active = status.body["active_profile_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let activated = handle(
+            &daemon,
+            &request("POST", &format!("/v1/profiles/{active}/activate")),
+        );
+        assert_eq!(activated.status, 200, "{:?}", activated.body);
+        let read = handle(&daemon, &request("GET", "/v1/led"));
+        assert_eq!(read.body["lighting_disabled"], false);
 
         let performance = handle(
             &daemon,

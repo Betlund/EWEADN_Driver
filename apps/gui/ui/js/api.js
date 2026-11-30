@@ -57,6 +57,7 @@ export const api = {
   settingsUpdate: (patch) => invoke("settings_update", { patch }),
   deviceReadState: () => invoke("device_read_state"),
   deviceSetLed: (led) => invoke("device_set_led", { led }),
+  lightingSetEnabled: (enabled) => invoke("lighting_set_enabled", { enabled }),
   deviceSetGameMode: (game_mode) => invoke("device_set_game_mode", { game_mode }),
   deviceFactoryReset: () => invoke("device_factory_reset", { confirm: true }),
   serviceStatus: () => invoke("service_status"),

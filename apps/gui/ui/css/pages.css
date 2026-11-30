@@ -1667,3 +1667,16 @@
 .profile-card.is-selected.is-active {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent), var(--shadow-card);
 }
+
+/* ------------------------------------------------- lighting override --- */
+.lighting-override {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.lighting-override-text {
+  flex: 1;
+  min-width: 0;
+}

@@ -338,6 +338,17 @@ pub async fn device_set_led(state: State<'_, AppState>, led: Value) -> Result<Va
     Ok(json!({ "ok": true }))
 }
 
+/// Turn the LEDs off or restore the active profile's lighting.
+#[tauri::command]
+pub async fn lighting_set_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<Value, String> {
+    state
+        .bridge
+        .call("lighting_set_enabled", json!({ "enabled": enabled }))
+}
+
 /// Write performance settings directly to the keyboard.
 #[tauri::command]
 pub async fn device_set_game_mode(

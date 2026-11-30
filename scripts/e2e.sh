@@ -119,6 +119,10 @@ expect_contains "$(cli keys set --key A --action keyboard:29)" "已写入键盘"
 expect_contains "$(cli --json device keys)" '"label": "A"' "固件键表包含改键"
 expect_contains "$(cli led set --mode breathing --rgb 10,20,30 --brightness 4)" "灯效已更新" "灯效写入"
 expect_contains "$(cli --json led get)" '"mode": 7' "灯效读取"
+expect_contains "$(cli led off)" "灯效已关闭" "CLI 关闭灯效"
+expect_contains "$(cli --json led get)" '"mode": 0' "关闭后硬件灯效为 0"
+expect_contains "$(cli led on)" "灯效已恢复" "CLI 恢复灯效"
+expect_contains "$(cli --json led get)" '"mode": 1' "恢复后回到方案灯效"
 expect_contains "$(cli performance set --report-rate 500 --debounce 2)" "性能设置已更新" "性能写入"
 expect_contains "$(cli --json performance get)" '"report_rate": 2' "性能读取"
 
@@ -130,6 +134,10 @@ expect_status GET "http://127.0.0.1:$HTTP_PORT/v1/led" 200
 expect_status GET "http://127.0.0.1:$HTTP_PORT/v1/nope" 404
 expect_contains "$(curl -s "http://127.0.0.1:$HTTP_PORT/v1/status")" '"state":"ready"' "HTTP status 报告 ready"
 expect_contains "$(curl -s "http://127.0.0.1:$HTTP_PORT/v1/catalog")" '"lighting_modes"' "HTTP catalog 可用"
+expect_status POST "http://127.0.0.1:$HTTP_PORT/v1/led/off" 200
+expect_contains "$(curl -s "http://127.0.0.1:$HTTP_PORT/v1/led")" '"lighting_disabled":true' "HTTP 外部关闭灯效"
+expect_status POST "http://127.0.0.1:$HTTP_PORT/v1/led/on" 200
+expect_contains "$(curl -s "http://127.0.0.1:$HTTP_PORT/v1/led")" '"lighting_disabled":false' "HTTP 恢复灯效"
 
 step "方案切换速度"
 START_MS="$(date +%s%N)"

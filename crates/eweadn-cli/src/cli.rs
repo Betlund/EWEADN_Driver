@@ -257,6 +257,10 @@ pub enum KeysCommand {
 pub enum LedCommand {
     /// Read the current lighting configuration.
     Get,
+    /// Turn the LEDs off (external override; the active profile is untouched).
+    Off,
+    /// Restore the active profile's lighting.
+    On,
     /// Apply a lighting configuration to the keyboard.
     Set {
         /// Lighting mode by name (breathing, wave, ...), number or 0xHEX.

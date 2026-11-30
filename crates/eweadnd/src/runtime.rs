@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::daemon::{Command, Daemon};
 use crate::types::{
     ActivationResult, ApplyPhase, CreateProfileInput, DeviceRuntime, DeviceState, HardwareState,
-    ProfilePatch, SettingsPatch,
+    LightingState, ProfilePatch, SettingsPatch,
 };
 
 /// How often the loop wakes up while connected.
@@ -248,7 +248,19 @@ impl Runtime {
             let profile = config.config().active_profile().cloned();
             (enabled, profile)
         };
+        let override_off = self
+            .daemon
+            .cache
+            .read()
+            .expect("cache lock")
+            .device
+            .lighting_disabled;
         if !enabled {
+            if override_off {
+                // External lighting override still applies even when automatic
+                // profile application is disabled.
+                let _ = self.set_lighting_enabled(false);
+            }
             self.daemon.update_apply(|apply| {
                 apply.state = ApplyPhase::Idle;
                 apply.profile_id = Some(self.daemon.active_profile_id());
@@ -259,6 +271,9 @@ impl Runtime {
             return;
         }
         let Some(profile) = profile else {
+            if override_off {
+                let _ = self.set_lighting_enabled(false);
+            }
             return;
         };
         tracing::info!(profile = %profile.name, "连接后应用当前配置方案");
@@ -394,6 +409,10 @@ impl Runtime {
                 let _ = reply.send(Err("键盘未连接".to_string()));
                 true
             }
+            Command::SetLightingEnabled { enabled, reply } => {
+                let _ = reply.send(self.set_lighting_enabled(enabled));
+                true
+            }
             Command::SetGameMode { reply, .. } => {
                 let _ = reply.send(Err("键盘未连接".to_string()));
                 true
@@ -444,6 +463,11 @@ impl Runtime {
             }
             Command::SetLed { led, reply } => {
                 let result = self.set_led(&led);
+                let _ = reply.send(result);
+                true
+            }
+            Command::SetLightingEnabled { enabled, reply } => {
+                let result = self.set_lighting_enabled(enabled);
                 let _ = reply.send(result);
                 true
             }
@@ -564,6 +588,7 @@ impl Runtime {
                 hardware.led = led.clone();
                 self.daemon.update_device(|device| {
                     device.hardware = Some(hardware.clone());
+                    device.lighting_disabled = false;
                     device.last_seen_at_ms = eweadn_config::now_ms();
                 });
                 Ok(hardware)
@@ -612,6 +637,7 @@ impl Runtime {
                 hardware.game_mode = effective;
                 self.daemon.update_device(|device| {
                     device.hardware = Some(hardware.clone());
+                    device.lighting_disabled = false;
                     device.last_seen_at_ms = eweadn_config::now_ms();
                 });
                 Ok(hardware)
@@ -648,6 +674,9 @@ impl Runtime {
         })();
         self.session = Some(session);
         self.applied = None;
+        self.daemon.update_device(|device| {
+            device.lighting_disabled = false;
+        });
         match read_result {
             Ok((info, hardware)) => {
                 self.daemon.update_device(|device| {
@@ -697,6 +726,88 @@ impl Runtime {
         }
     }
 
+    fn set_lighting_enabled(&mut self, enabled: bool) -> Result<LightingState, String> {
+        let disabled = !enabled;
+        // The hardware LED no longer matches the cached apply state either way.
+        self.applied = None;
+        self.daemon.update_device(|device| {
+            device.lighting_disabled = disabled;
+            device.last_seen_at_ms = eweadn_config::now_ms();
+        });
+
+        let effect = if enabled {
+            let config = self.daemon.config.read().expect("config lock poisoned");
+            config
+                .config()
+                .active_profile()
+                .map(|profile| profile.led.clone())
+                .unwrap_or_default()
+        } else {
+            LedEffect::off()
+        };
+
+        let outcome = {
+            let Some(session) = self.session.as_mut() else {
+                let hardware = self
+                    .daemon
+                    .cache
+                    .read()
+                    .expect("cache lock")
+                    .device
+                    .hardware
+                    .clone();
+                return Ok(LightingState {
+                    lighting_disabled: disabled,
+                    hardware,
+                });
+            };
+            session.write_plan(&ops::write_led_effect(&effect), "SET_LED_EFFECT")
+        };
+
+        match outcome {
+            Ok(_) => {
+                let mut hardware = self
+                    .daemon
+                    .cache
+                    .read()
+                    .expect("cache lock")
+                    .device
+                    .hardware
+                    .clone()
+                    .ok_or_else(|| "设备状态未知".to_string())?;
+                hardware.led = effect;
+                self.daemon.update_device(|device| {
+                    device.hardware = Some(hardware.clone());
+                    device.lighting_disabled = disabled;
+                    device.last_seen_at_ms = eweadn_config::now_ms();
+                });
+                Ok(LightingState {
+                    lighting_disabled: disabled,
+                    hardware: Some(hardware),
+                })
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.handle_device_error(
+                    error,
+                    if enabled {
+                        "恢复灯效"
+                    } else {
+                        "关闭灯效"
+                    },
+                );
+                Err(message)
+            }
+        }
+    }
+
+    fn clear_lighting_override(&mut self) {
+        self.applied = None;
+        self.daemon.update_device(|device| {
+            device.lighting_disabled = false;
+        });
+    }
+
     // -- profile application -------------------------------------------------
 
     fn set_apply_progress(&self, state: ApplyPhase, step: &str, progress: f32) {
@@ -712,6 +823,18 @@ impl Runtime {
 
     fn apply_profile(&mut self, profile: &Profile) -> Result<u64, String> {
         let table = profile.key_table().map_err(|error| error.to_string())?;
+        let lighting_disabled = self
+            .daemon
+            .cache
+            .read()
+            .expect("cache lock")
+            .device
+            .lighting_disabled;
+        let effective_led = if lighting_disabled {
+            LedEffect::off()
+        } else {
+            profile.led.clone()
+        };
         let started = Instant::now();
         self.daemon.update_apply(|apply| {
             apply.state = ApplyPhase::Applying;
@@ -724,7 +847,7 @@ impl Runtime {
         let skip = self.applied.as_ref().is_some_and(|cache| {
             cache.profile_id == profile.id
                 && cache.table == table
-                && cache.led == profile.led
+                && cache.led == effective_led
                 && cache.mode == profile.performance
         });
         if skip {
@@ -749,14 +872,15 @@ impl Runtime {
             });
             return Err("键盘未连接".to_string());
         };
-        let outcome = self.apply_with_session(&mut session, profile, &table, started);
+        let outcome =
+            self.apply_with_session(&mut session, profile, &table, &effective_led, started);
         match outcome {
             Ok(duration) => {
                 self.session = Some(session);
                 self.applied = Some(AppliedCache {
                     profile_id: profile.id.clone(),
                     table,
-                    led: profile.led.clone(),
+                    led: effective_led.clone(),
                     mode: profile.performance.clone(),
                 });
                 self.record_applied(&profile.id, duration);
@@ -803,6 +927,7 @@ impl Runtime {
         session: &mut Session<Box<dyn HidBackend>>,
         profile: &Profile,
         table: &KeyTable,
+        led: &LedEffect,
         started: Instant,
     ) -> Result<u64, ApplyError> {
         let budget_check = |started: Instant| -> Result<(), ApplyError> {
@@ -839,7 +964,7 @@ impl Runtime {
         budget_check(started)?;
 
         session
-            .write_plan(&ops::write_led_effect(&profile.led), "SET_LED_EFFECT")
+            .write_plan(&ops::write_led_effect(led), "SET_LED_EFFECT")
             .map_err(ApplyError::Hid)?;
         self.set_apply_progress(ApplyPhase::Applying, "led", 0.88);
 
@@ -854,7 +979,7 @@ impl Runtime {
         }
 
         let hardware = HardwareState {
-            led: profile.led.clone(),
+            led: led.clone(),
             game_mode: effective_mode,
             keys_overridden: crate::device::overridden_count(table),
             key_table_hash: crate::device::key_table_hash(table),
@@ -893,6 +1018,8 @@ impl Runtime {
                 .ok_or_else(|| format!("配置方案不存在: {id}"))?
         };
         self.set_active_profile_id(id)?;
+        // Explicit activation always restores the profile's own lighting.
+        self.clear_lighting_override();
         if self.session.is_none() {
             return self.activate_profile_offline_result(id);
         }
@@ -913,6 +1040,7 @@ impl Runtime {
             }
         }
         self.set_active_profile_id(&id)?;
+        self.clear_lighting_override();
         self.activate_profile_offline_result(&id)
     }
 

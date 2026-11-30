@@ -46,6 +46,15 @@ pub struct HardwareState {
     pub key_table_hash: String,
 }
 
+/// Result of a lighting on/off override request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct LightingState {
+    /// Whether LEDs are currently disabled by an external override.
+    pub lighting_disabled: bool,
+    /// Hardware state after the change (when the keyboard is connected).
+    pub hardware: Option<HardwareState>,
+}
+
 /// Device runtime information exposed through both APIs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct DeviceRuntime {
@@ -65,6 +74,12 @@ pub struct DeviceRuntime {
     pub info: Option<DeviceInfo>,
     /// Hardware configuration, when connected.
     pub hardware: Option<HardwareState>,
+    /// True when an external client disabled the LEDs through the lighting
+    /// override API.  The override survives reconnects and apply-on-connect;
+    /// it is cleared by `/v1/led/on`, a manual profile activation, a direct LED
+    /// write, a factory reset or a daemon restart.
+    #[serde(default)]
+    pub lighting_disabled: bool,
     /// Last error message, if any.
     pub last_error: Option<String>,
     /// Unix epoch milliseconds of the last successful communication.

@@ -411,6 +411,26 @@ impl LedEffect {
         payload
     }
 
+    /// Effect that switches the LEDs off.
+    pub fn off() -> LedEffect {
+        LedEffect {
+            mode: 0,
+            rgb: Rgb::BLACK,
+            secondary_rgb: Rgb::BLACK,
+            color_mode: 0,
+            // Firmware validates brightness/speed as 1..=5 even in off mode.
+            brightness: 1,
+            speed: 1,
+            backward: false,
+            effect_mode_type: 0,
+        }
+    }
+
+    /// Whether this effect disables the LEDs.
+    pub fn is_off(&self) -> bool {
+        self.mode == 0
+    }
+
     /// Whether the current mode reacts to the direction toggle.
     pub fn has_direction(&self) -> bool {
         led_mode_has_direction(self.mode)
@@ -663,6 +683,17 @@ mod tests {
         assert_eq!(effect.encode()[11], 1);
         effect.mode = 0x01;
         assert_eq!(effect.encode()[11], 0);
+    }
+
+    #[test]
+    fn off_effect_is_valid_and_encodes_mode_zero() {
+        let effect = LedEffect::off();
+        effect.validate().unwrap();
+        assert!(effect.is_off());
+        let encoded = effect.encode();
+        assert_eq!(encoded[0], 0);
+        assert_eq!(encoded[14], 0xAA);
+        assert_eq!(encoded[15], 0x55);
     }
 
     #[test]

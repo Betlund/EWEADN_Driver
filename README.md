@@ -26,7 +26,8 @@
 - **对外读写接口**（参考 [himos_psu](https://github.com/Betlund/himos_psu) 的形态）：
   - Unix socket 新行分隔 JSON 协议，支持请求/响应、`subscribe` 事件推送、schema 版本化；
   - 可选的 `127.0.0.1` HTTP JSON API（`/v1/status`、`/v1/profiles`、`/v1/led`、
-    `/v1/performance`、`/v1/device/keys` …），支持 Bearer token 与浏览器跨源防护；
+    `/v1/led/off`、`/v1/led/on`、`/v1/performance`、`/v1/device/keys` …），支持
+    Bearer token 与浏览器跨源防护；外部程序可临时关闭/恢复灯效且不影响方案；
   - `eweadn` 命令行覆盖全部能力，所有命令支持 `--json` 便于脚本化。
 - **多套按键方案**：键盘固件只能保存一份配置，驱动在本机保存任意多套「方案」
   （键位映射 + 灯效 + 性能设置）。在界面或 CLI 里**选中方案只切换当前编辑对象**，
@@ -45,7 +46,7 @@
 - **GitHub Releases 自动更新**：GUI 设置页「软件更新」与 `eweadn update check/install`
   从 GitHub 下载发布包，校验 SHA-256 后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`；
   推送 `v*` 标签由 GitHub Actions 自动构建发布。
-- **可测试性**：内置完整固件模拟器；130 个 Rust 单元测试与 36 项端到端测试全部无需硬件。
+- **可测试性**：内置完整固件模拟器；131 个 Rust 单元测试与 44 项端到端测试全部无需硬件。
 
 ## 支持设备
 

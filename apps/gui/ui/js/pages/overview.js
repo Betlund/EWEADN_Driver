@@ -95,6 +95,9 @@ export function createOverviewPage() {
       ready && info && batteryState.percent != null
         ? h("span", { class: "chip" }, icon("battery", { size: 12 }), batteryState.short)
         : null,
+      ready && device.lighting_disabled
+        ? h("span", { class: "chip chip--warning" }, icon("sun", { size: 12 }), "灯效已关闭")
+        : null,
       info?.firmware_version ? h("span", { class: "chip chip--outline" }, `固件 ${info.firmware_version}`) : null
     );
 

@@ -67,7 +67,9 @@
 | `device_state` | – | `{device: DeviceRuntime}` | 当前设备与硬件状态 |
 | `device_refresh` | – | `{device: DeviceRuntime}` | 从键盘重新读取 |
 | `device_keys` | – | `{slots: [[u8;4];128], overridden: [...], key_table_hash}` | 读取完整按键表 |
-| `device_set_led` | `{led: LedEffect}` | `{hardware: HardwareState}` | 直接写灯效（不改方案） |
+| `device_set_led` | `{led: LedEffect}` | `{hardware: HardwareState}` | 直接写灯效（不改方案；会清除外部关闭状态） |
+| `lighting_set_enabled` | `{enabled: bool}` | `{lighting_disabled, hardware?}` | 外部关闭/恢复灯效（`enabled=false` 关闭，`true` 恢复当前方案） |
+| `lighting_state` | – | `{lighting_disabled, led, profile_led, hardware?}` | 硬件实际灯效 + 当前方案灯效 + 外部关闭状态 |
 | `device_set_game_mode` | `{game_mode: GameMode}` | `{hardware: HardwareState}` | 直接写性能配置 |
 | `device_factory_reset` | `{confirm: true}` | `{hardware: HardwareState}` | 恢复出厂（破坏性） |
 | `daemon_shutdown` | – | `{ok: true, message}` | 请求守护进程退出 |
@@ -123,8 +125,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
 | POST | `/v1/device/refresh` | 重新读取设备 |
 | GET | `/v1/device/keys` | 完整 128 槽按键表 |
 | POST | `/v1/device/factory-reset?confirm=true` | 恢复出厂设置 |
-| GET | `/v1/led` | 当前灯效 |
-| POST | `/v1/led` | 写灯效（body 为 `LedEffect`） |
+| GET | `/v1/led` | 当前灯效（`led` 实际硬件 + `profile_led` 方案 + `lighting_disabled`） |
+| POST | `/v1/led` | 写灯效（body 为 `LedEffect`；清除外部关闭状态） |
+| POST | `/v1/led/off` | 外部关闭灯效（不改方案，重连/自动应用仍保持关闭） |
+| POST | `/v1/led/on` | 恢复当前方案的灯效 |
 | GET | `/v1/performance` | 当前性能配置 |
 | POST | `/v1/performance` | 写性能配置（body 为 `GameMode`） |
 | GET | `/v1/profiles` | 方案列表 |
@@ -222,6 +226,7 @@ curl -s -X POST -H 'Content-Type: application/json' \
 | `vendor_id`/`product_id` | number? | USB ID |
 | `info` | DeviceInfo? | 固件信息 |
 | `hardware` | HardwareState? | 当前灯效/性能/键表摘要 |
+| `lighting_disabled` | bool | 是否被外部程序通过 `/v1/led/off` 关闭（重连后仍保持） |
 | `last_error` | string? | 最近错误 |
 | `last_seen_at_ms` | number | 最近一次成功通信时间 |
 
@@ -278,6 +283,38 @@ curl -s -X POST -H 'Content-Type: application/json' \
   "effect_mode_type": 0
 }
 ```
+
+### 2.4 外部程序开关灯效
+
+外部程序（屏幕锁定、游戏、直播工具等）可以临时关闭或恢复键盘灯效：
+
+```bash
+# 关闭：立即写 mode=0，并记录“外部关闭”状态；不修改当前方案
+curl -s -X POST $BASE/v1/led/off
+
+# 查看：实际硬件灯效 + 当前方案灯效 + 外部关闭状态
+curl -s $BASE/v1/led
+# {"lighting_disabled":true,
+#  "led":{"mode":0,...},
+#  "profile_led":{"mode":7,...},
+#  "hardware":{...}}
+
+# 恢复：重新写入当前方案的灯效，并清除外部关闭状态
+curl -s -X POST $BASE/v1/led/on
+```
+
+语义与冲突处理：
+
+- **不修改方案**：`/off` 只关闭硬件灯效并设置运行时覆盖状态，方案 JSON 不变；
+- **重连/自动应用仍保持关闭**：守护进程在断线重连、`apply_on_connect` 应用方案时，
+  会写入灯效关闭而不是方案灯效，因此外部程序不会因键盘休眠/重插被“自动点亮”；
+- **以下操作会清除关闭状态**（并恢复方案灯效）：`/v1/led/on`、直接 `POST /v1/led`
+  写入任意灯效、手动切换/应用方案（`POST /v1/profiles/{id}/activate` 或 GUI
+  「应用到键盘」）、恢复出厂设置；守护进程重启后状态也重置；
+- **串行安全**：所有请求都进入守护进程单线程事件循环，与方案应用互斥；关闭/恢复
+  会使方案应用缓存失效，下一次应用一定会重新写入灯效，不会出现“缓存以为灯亮着”；
+- **GUI 一致性**：GUI 会显示「灯效已被外部程序关闭」横幅，并可点「恢复灯效」；
+  概览页显示「灯效已关闭」；灯效编辑仍保存到方案，但不会自动点亮。
 
 `mode` 取值见 `actions.json` 的 `lighting_modes`（0=关灯，1=常亮，7=动态呼吸，
 0x80=自定义，0xFE=心动时刻…）。`brightness`/`speed` 为 1..5 硬件档位。

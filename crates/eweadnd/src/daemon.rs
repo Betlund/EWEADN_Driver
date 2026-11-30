@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 
 use crate::instance::InstanceLock;
 use crate::types::{
-    ActivationResult, ApplyState, CreateProfileInput, DeviceKeysView, DeviceRuntime, ProfilePatch,
-    SettingsPatch,
+    ActivationResult, ApplyState, CreateProfileInput, DeviceKeysView, DeviceRuntime, LightingState,
+    ProfilePatch, SettingsPatch,
 };
 use crate::VERSION;
 
@@ -39,6 +39,13 @@ pub enum Command {
         led: LedEffect,
         /// Resulting hardware state.
         reply: Reply<crate::types::HardwareState>,
+    },
+    /// Enable or disable the LEDs through the external lighting override.
+    SetLightingEnabled {
+        /// `false` turns the LEDs off, `true` restores the active profile LED.
+        enabled: bool,
+        /// Resulting lighting state.
+        reply: Reply<LightingState>,
     },
     /// Write a performance configuration directly to the device.
     SetGameMode {
@@ -475,6 +482,26 @@ impl Daemon {
                 led.validate().map_err(|error| error.to_string())?;
                 let hardware = self.request(|reply| Command::SetLed { led, reply })?;
                 Ok(json!({ "hardware": hardware }))
+            }
+            "lighting_set_enabled" => {
+                let enabled: bool = require_param(&params, "enabled")?;
+                let state = self.request(|reply| Command::SetLightingEnabled { enabled, reply })?;
+                Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
+            }
+            "lighting_state" => {
+                let cache = self.cache.read().expect("cache lock poisoned");
+                let config = self.config.read().expect("config lock poisoned");
+                let profile_led = config
+                    .config()
+                    .active_profile()
+                    .map(|profile| profile.led.clone());
+                let hardware = cache.device.hardware.clone();
+                Ok(json!({
+                    "lighting_disabled": cache.device.lighting_disabled,
+                    "led": hardware.as_ref().map(|state| state.led.clone()),
+                    "profile_led": profile_led,
+                    "hardware": hardware,
+                }))
             }
             "device_set_game_mode" => {
                 let mode: GameMode = require_param(&params, "game_mode")?;

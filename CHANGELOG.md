@@ -1,3 +1,22 @@
+## [0.2.1] - 2026-11-30
+
+### 新增
+
+- **外部程序开关灯效**：HTTP `POST /v1/led/off` / `POST /v1/led/on`，CLI
+  `eweadn led off/on`，GUI 灯效页「恢复灯效」横幅。关闭只影响硬件并设置运行时
+  覆盖状态，**不修改方案**；断线重连和 `apply_on_connect` 会继续保持关闭，直到
+  `/v1/led/on`、直接写入灯效、手动应用方案、恢复出厂或守护进程重启。
+- `GET /v1/led` 现在同时返回实际硬件灯效 `led`、当前方案灯效 `profile_led` 和
+  `lighting_disabled`；`DeviceRuntime` 增加 `lighting_disabled` 字段。
+- IPC 方法 `lighting_set_enabled` / `lighting_state`，供 CLI/GUI 与外部程序使用。
+
+### 修复
+
+- 外部关闭灯效与驱动逻辑的冲突：关闭/恢复会清空方案应用缓存，下一次应用一定
+  重新写入灯效；手动「应用到键盘」会清除外部关闭状态并恢复方案灯效；GUI 显示
+  外部关闭横幅，避免“界面显示灯亮、键盘实际关闭”的误解。
+- 关闭灯效写入 `mode=0` 时仍满足固件 brightness/speed 1..5 校验，避免无效帧。
+
 ## [0.2.0] - 2026-11-29
 
 ### 新增

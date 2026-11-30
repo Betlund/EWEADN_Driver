@@ -943,6 +943,26 @@ fn led(context: &Context, command: LedCommand) -> Result<(), CliError> {
             print_led(&context.output, &led);
             Ok(())
         }
+        LedCommand::Off => {
+            let result = context.call("lighting_set_enabled", json!({"enabled": false}))?;
+            if context.output.json {
+                context.output.print_json(&result);
+            } else {
+                context
+                    .output
+                    .success("灯效已关闭（外部控制；重新开启或应用方案后恢复）");
+            }
+            Ok(())
+        }
+        LedCommand::On => {
+            let result = context.call("lighting_set_enabled", json!({"enabled": true}))?;
+            if context.output.json {
+                context.output.print_json(&result);
+            } else {
+                context.output.success("灯效已恢复为当前方案");
+            }
+            Ok(())
+        }
         LedCommand::Set {
             mode,
             rgb,

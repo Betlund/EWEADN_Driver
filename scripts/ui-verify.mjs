@@ -325,6 +325,31 @@ async function main() {
   const { errors: lightErrors, failed: lightFailed } = cdp.takeErrors();
   record("interaction:lighting", { selectedMode, syncText, errors: lightErrors, failed: lightFailed });
 
+  // --- external lighting override banner ----------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=lighting&lighting=off`);
+  await sleep(900);
+  const lightingOverrideText = await cdp.evaluate(
+    "document.body.innerText.includes('灯效已被外部程序关闭')"
+  );
+  await cdp.screenshot("lighting-override-dark");
+  await cdp.evaluate(`(() => {
+    const btn = [...document.querySelectorAll('button')]
+      .find((item) => item.textContent.includes('恢复灯效'));
+    btn?.click();
+    return Boolean(btn);
+  })()`);
+  await sleep(1000);
+  const lightingRestored = await cdp.evaluate(
+    "!document.body.innerText.includes('灯效已被外部程序关闭')"
+  );
+  const { errors: overrideErrors, failed: overrideFailed } = cdp.takeErrors();
+  record("interaction:lighting-override", {
+    lightingOverrideText,
+    lightingRestored,
+    errors: overrideErrors,
+    failed: overrideFailed,
+  });
+
   // --- profile modal ------------------------------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=profiles`);
   await cdp.click(".profiles-toolbar .btn-primary");

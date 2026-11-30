@@ -19,7 +19,8 @@ const previewTheme = params.get("theme");
 const previewDisconnected = params.get("disconnected") === "1";
 const previewDaemonOff = params.get("daemon") === "off";
 const previewUpdate = params.get("update") === "available";
-const APP_VERSION = "0.2.0";
+const previewLightingOff = params.get("lighting") === "off";
+const APP_VERSION = "0.2.1";
 
 // ---------------------------------------------------------------------------
 // seed state
@@ -158,6 +159,7 @@ const profiles = [
 
 const state = {
   updateInstalled: false,
+  lightingDisabled: previewLightingOff,
   daemonOn: !previewDaemonOff,
   deviceConnected: !previewDisconnected,
   profiles,
@@ -307,6 +309,7 @@ function deviceObj() {
       product_id: null,
       info: null,
       hardware: null,
+      lighting_disabled: state.lightingDisabled,
       last_error: null,
       last_seen_at_ms: state.deviceConnected ? now() - 6 * minute : null,
     };
@@ -314,6 +317,7 @@ function deviceObj() {
   return {
     state: "ready",
     detail: "已连接",
+    lighting_disabled: state.lightingDisabled,
     node: "/dev/hidraw3",
     transport: "wired",
     vendor_id: 3141,
@@ -713,6 +717,16 @@ const commands = {
     emitSnapshot();
     emitTheme();
     return { ok: true, effective: effectiveTheme() };
+  },
+
+  async lighting_set_enabled({ enabled } = {}) {
+    await delay(180);
+    state.lightingDisabled = !enabled;
+    emitSnapshot();
+    return {
+      lighting_disabled: state.lightingDisabled,
+      hardware: state.deviceConnected ? deviceObj().hardware : null,
+    };
   },
 
   async update_check() {

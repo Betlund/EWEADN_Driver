@@ -4,7 +4,7 @@
  */
 
 import { api } from "../api.js";
-import { selectedProfile, setDirty, store } from "../state.js";
+import { refreshSnapshot, selectedProfile, setDirty, store } from "../state.js";
 import { h, toast, isOverlayOpen } from "../dom.js";
 import { icon } from "../icons.js";
 import { levelPicker, segmented } from "../components.js";
@@ -45,6 +45,7 @@ export function createLightingPage() {
       snapshot.active_profile_id,
       store.selectedProfileId,
       snapshot.device?.state,
+      snapshot.device?.lighting_disabled,
     ]);
   }
 
@@ -432,10 +433,49 @@ export function createLightingPage() {
       h("div", { class: "lighting-modes-body" }, grid)
     );
 
-    root.replaceChildren(h("div", { class: "page" }, h("div", { class: "lighting-layout" }, modesCard, controlsCard)));
+    const overrideBanner = store.snapshot?.device?.lighting_disabled
+      ? h(
+          "div",
+          { class: "card card--pad lighting-override" },
+          h("span", { class: "badge-dot badge-dot--off" }),
+          h(
+            "div",
+            { class: "lighting-override-text" },
+            h("div", { class: "settings-row-title", text: "灯效已被外部程序关闭" }),
+            h("div", {
+              class: "settings-row-desc",
+              text: "通过 /v1/led/off 或 eweadn led off 关闭；重连后仍保持关闭。点「恢复灯效」或应用方案即可恢复。",
+            })
+          ),
+          h(
+            "button",
+            { class: "btn btn-primary btn-sm", type: "button", onClick: restoreLighting },
+            icon("sun", { size: 14 }),
+            "恢复灯效"
+          )
+        )
+      : null;
+    root.replaceChildren(
+      h(
+        "div",
+        { class: "page" },
+        overrideBanner,
+        h("div", { class: "lighting-layout" }, modesCard, controlsCard)
+      )
+    );
     refs.grid = grid;
     refreshUI();
     renderSync();
+  }
+
+  async function restoreLighting() {
+    try {
+      await api.lightingSetEnabled(true);
+      await refreshSnapshot();
+      toast("success", "灯效已恢复为当前方案");
+    } catch (err) {
+      toast("error", errorText(err));
+    }
   }
 
   function refreshUI(options = {}) {
