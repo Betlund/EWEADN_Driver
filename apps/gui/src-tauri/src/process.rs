@@ -99,6 +99,24 @@ pub fn probe(socket: &Path) -> bool {
     bridge::probe(socket)
 }
 
+/// Pre-create config and state directories with 0700 so `ProtectHome=read-only`
+/// bind-mounts `ReadWritePaths` cleanly on a fresh install.
+fn ensure_daemon_dirs(paths: &GuiPaths) {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700);
+    for dir in [
+        Some(eweadn_config::paths::config_dir()),
+        Some(eweadn_config::paths::state_dir()),
+        paths.config.parent().map(Path::to_path_buf),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let _ = builder.create(&dir);
+    }
+}
+
 /// Start the daemon if it is not running yet.
 ///
 /// Returns how it was started: `already-running`, `systemd` or `process`.
@@ -106,6 +124,7 @@ pub fn ensure_daemon(paths: &GuiPaths) -> Result<String, String> {
     if probe(&paths.socket) {
         return Ok("already-running".to_string());
     }
+    ensure_daemon_dirs(paths);
     if systemd_unit_installed() && !paths.mock {
         // Never fall back to a second plain-process daemon here: two daemons
         // would race for the keyboard device and one would report "busy".
@@ -295,6 +314,7 @@ pub fn service_control(action: &str, paths: &GuiPaths) -> Result<Value, String> 
             }
         }
         "restart" => {
+            ensure_daemon_dirs(paths);
             if systemd_unit_installed() && !paths.mock {
                 systemctl(&["restart", SERVICE_UNIT])?;
                 wait_for_socket(&paths.socket, Duration::from_secs(8))?;
@@ -307,6 +327,7 @@ pub fn service_control(action: &str, paths: &GuiPaths) -> Result<Value, String> 
             }
         }
         "enable_autostart" => {
+            ensure_daemon_dirs(paths);
             if !systemd_unit_installed() {
                 return Err("systemd 用户服务尚未安装，请先点击「安装开机自启动」".to_string());
             }
@@ -410,6 +431,7 @@ fn clean_leftovers(paths: &GuiPaths) {
 
 /// Write the systemd user unit, reload, enable and start it.
 pub fn install_user_unit(paths: &GuiPaths) -> Result<(), String> {
+    ensure_daemon_dirs(paths);
     let binary = find_daemon_binary()
         .ok_or_else(|| "找不到 eweadnd 可执行文件，无法安装自启动服务".to_string())?;
     let binary = std::fs::canonicalize(&binary).unwrap_or(binary);
@@ -427,19 +449,51 @@ pub fn install_user_unit(paths: &GuiPaths) -> Result<(), String> {
     if paths.mock {
         exec_args.push_str(" --mock --http-port off");
     }
+    let hardening: String = if paths.mock {
+        "NoNewPrivileges=yes\n".to_string()
+    } else {
+        let mut rw = String::from("%t/eweadn");
+        for dir in [
+            eweadn_config::paths::config_dir(),
+            eweadn_config::paths::state_dir(),
+        ] {
+            rw.push(' ');
+            rw.push('-');
+            rw.push_str(&dir.display().to_string());
+        }
+        if let Some(parent) = paths.config.parent() {
+            let p = parent.display().to_string();
+            if !p.ends_with("/eweadn") {
+                rw.push(' ');
+                rw.push_str(&p);
+            }
+        }
+        format!(
+            "NoNewPrivileges=yes\n\
+             PrivateTmp=yes\n\
+             ProtectSystem=strict\n\
+             ProtectHome=read-only\n\
+             RuntimeDirectory=eweadn\n\
+             RuntimeDirectoryMode=0700\n\
+             ReadWritePaths={rw}\n\
+             RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n\
+             LockPersonality=yes\n\
+             MemoryDenyWriteExecute=yes\n"
+        )
+    };
     let unit = format!(
         "[Unit]\n\
          Description=EWEADN X87 keyboard driver daemon\n\
-         Documentation=man:eweadnd(1)\n\
+         Documentation=https://github.com/Betlund/EWEADN_Driver\n\
          After=default.target\n\
          \n\
          [Service]\n\
          Type=notify\n\
+         Environment=EWEADN_LOG=info\n\
          ExecStart={exec_args}\n\
          Restart=on-failure\n\
          RestartSec=2\n\
-         NoNewPrivileges=yes\n\
-         \n\
+         {hardening}\n\
          [Install]\n\
          WantedBy=default.target\n"
     );

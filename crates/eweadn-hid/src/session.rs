@@ -41,7 +41,7 @@ impl<T: HidBackend> Session<T> {
             backend,
             timeout: DEFAULT_TIMEOUT,
             retries: DEFAULT_RETRIES,
-            check_addr: false,
+            check_addr: true,
             notifications: Vec::new(),
             retries_used: 0,
         }
@@ -187,6 +187,59 @@ impl<T: HidBackend> Session<T> {
             retries: self.retries_used,
             elapsed: started.elapsed(),
         })
+    }
+
+    /// Send one request report and optionally tolerate immediate USB detach /
+    /// response loss when the firmware re-enumerates (e.g. changing wired
+    /// polling rate via `SET_GAME_MODE`). Returns `Ok(true)` if the device
+    /// disconnected or timed out after accepting the report.
+    pub fn write_potentially_reenumerating(
+        &mut self,
+        request: &Frame,
+        allow_reenum: bool,
+        operation: &str,
+    ) -> Result<bool, HidError> {
+        if !allow_reenum {
+            self.command(request, operation)?;
+            return Ok(false);
+        }
+        let expected_cmd = request[1];
+        let expected_addr = u16::from_le_bytes([request[3], request[4]]);
+        match self.backend.write_frame(request) {
+            Ok(()) => {}
+            // The device may detach while the report is being written when the
+            // firmware re-enumerates immediately after accepting it.
+            Err(error) if error.is_disconnect() => return Ok(true),
+            Err(error) => return Err(error),
+        }
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(true);
+            }
+            match self.backend.read_report(remaining) {
+                Ok(None) => return Ok(true),
+                Ok(Some(raw)) => {
+                    let Ok(response) = Response::parse(&raw) else {
+                        continue;
+                    };
+                    if response.is_notification() {
+                        if self.notifications.len() < 64 {
+                            self.notifications.push(response);
+                        }
+                        continue;
+                    }
+                    if response.cmd == expected_cmd
+                        && (!self.check_addr || response.addr == expected_addr)
+                    {
+                        return Ok(false);
+                    }
+                }
+                Err(error) if error.is_disconnect() => return Ok(true),
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Send one report without waiting for a response (factory reset).
@@ -351,5 +404,29 @@ mod tests {
                 Duration::from_millis(10),
             )
             .unwrap();
+    }
+
+    #[test]
+    fn ignores_mismatched_address_by_default() {
+        let mut mock = MockDevice::new();
+        let frames = ops::read_key_table();
+        // Queue a response at addr=56 ahead of addr=0 to exercise address matching.
+        mock.write_frame(&frames[1]).unwrap();
+        mock.write_frame(&frames[0]).unwrap();
+        let mut session = Session::new(mock).with_options(Duration::from_millis(50), 0);
+        let response = session.command(&frames[0], "GET_KEY").unwrap();
+        assert_eq!(response.addr, 0);
+    }
+
+    #[test]
+    fn reenumerating_write_succeeds_on_timeout_after_send() {
+        let mut mock = MockDevice::new();
+        mock.fail_next_reports(1);
+        let mut session = Session::new(mock).with_options(Duration::from_millis(30), 0);
+        let frame = ops::write_game_mode(&[0u8; 56])[0];
+        let detached = session
+            .write_potentially_reenumerating(&frame, true, "SET_GAME_MODE")
+            .unwrap();
+        assert!(detached);
     }
 }

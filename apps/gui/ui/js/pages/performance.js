@@ -44,11 +44,14 @@ export function createPerformancePage() {
       snapshot.active_profile_id,
       store.selectedProfileId,
       snapshot.device?.state,
+      snapshot.device?.transport,
       snapshot.profiles.length,
     ]);
   }
 
   const connected = () => store.snapshot?.device?.state === "ready";
+  const isWireless24G = () =>
+    store.snapshot?.device?.transport === "2.4G" || store.snapshot?.device?.info?.work_mode === 2;
   const rateLabel = () => pollingRates().find((rate) => rate.value === draft.report_rate)?.hz;
 
   function setSaveStatus(text, tone = "") {
@@ -115,10 +118,14 @@ export function createPerformancePage() {
         scheduleSave();
       },
     });
+    const wirelessLocked = connected() && isWireless24G();
+    rateControl.setDisabled(wirelessLocked);
     rows.push(
       settingRow(
         "回报率",
-        "每秒向电脑上报按键状态的次数。1000 Hz 延迟最低，125 Hz 更省电。",
+        wirelessLocked
+          ? "当前为 2.4G 无线模式，经典 X87 固定回报率（仅 USB 有线模式可切换；切换时键盘会短暂重连）。"
+          : "每秒向电脑上报按键状态的次数。1000 Hz 延迟最低，125 Hz 更省电；有线切换时会短暂重连。",
         rateControl.el,
         refs
       )
@@ -195,9 +202,9 @@ export function createPerformancePage() {
       if (applying || !connected()) return;
       applying = true;
       applyBtn.disabled = true;
-      applyBtn.innerHTML = "";
-      applyBtn.append(h("span", { class: "spinner" }), h("span", { text: "正在写入…" }));
+      applyBtn.replaceChildren(h("span", { class: "spinner" }), h("span", { text: "正在写入…" }));
       try {
+        saveTimer?.cancel();
         // Persist the draft, then apply the whole selected profile so that
         // keymap / lighting / performance on the keyboard stay consistent.
         await api.profileUpdate({ id: profile.id, performance: clone(draft) });
@@ -388,9 +395,12 @@ export function createPerformancePage() {
     destroy() {
       alive = false;
       if (saveTimer) {
-        saveTimer();
+        saveTimer.flush();
         saveTimer = null;
       }
+    },
+    flush() {
+      return saveTimer ? saveTimer.flush() : Promise.resolve();
     },
   };
 }

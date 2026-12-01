@@ -264,8 +264,14 @@ function applySnapshot(snapshot) {
   const prev = store.snapshot;
   store.snapshot = snapshot;
   if (prev) diffActivities(prev, snapshot);
-  // A successful activation means the keyboard matches the profile again.
-  if (snapshot.apply?.state === "success" && snapshot.apply.profile_id === snapshot.active_profile_id) {
+  // Only clear dirty state when an apply actually completed on this snapshot.
+  const appliedNow =
+    snapshot.apply?.state === "success" &&
+    snapshot.apply.profile_id === snapshot.active_profile_id &&
+    prev != null &&
+    (snapshot.apply.last_applied_at_ms !== prev.apply?.last_applied_at_ms ||
+      prev.apply?.state === "applying");
+  if (appliedNow) {
     store.dirtyProfiles.delete(snapshot.apply.profile_id);
   }
   if (

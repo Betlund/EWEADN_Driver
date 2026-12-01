@@ -142,7 +142,7 @@ export function actionInfo(action, fallbackKey = null) {
   if (type === "keyboard") code = `HID 0x${Number(action.usage).toString(16).toUpperCase().padStart(2, "0")}`;
   else if (type === "consumer") code = `0x${Number(action.value).toString(16).toUpperCase().padStart(3, "0")}`;
   else if (type === "func") code = `FN ${action.value}`;
-  else if (type === "socd") code = `SOCD ${socdMode}`;
+  else if (type === "socd") code = action.peer != null ? `SOCD ${socdMode} · ${slotLabel(action.peer)}` : `SOCD ${socdMode}`;
   else if (type === "mouse") code = `M ${action.param1}/${action.param2}`;
 
   return {

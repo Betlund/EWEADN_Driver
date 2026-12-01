@@ -23,7 +23,11 @@ pub fn open_device(mock: bool) -> Result<OpenedDevice, HidError> {
         });
     }
     let discovered = eweadn_hid::discovery::discover_one()?;
-    let backend = HidrawDevice::open(discovered.preferred_node(), discovered.uses_report_ids)?;
+    let backend = HidrawDevice::open(
+        discovered.preferred_node(),
+        discovered.uses_report_ids,
+        discovered.report_id,
+    )?;
     Ok(OpenedDevice {
         backend: Box::new(backend),
         discovered: Some(discovered),

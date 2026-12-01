@@ -230,8 +230,9 @@ pub enum KeysCommand {
         /// Physical key name (A, Esc, LShift, Up, ...).
         #[arg(long)]
         key: String,
-        /// Action spec: keyboard:USAGE, consumer:VALUE, mouse:P1:P2, func:VALUE, socd:MODE.
-        /// SOCD must be set on exactly two opposite keys with the same mode (e.g. A and D).
+        /// Action spec: keyboard:USAGE, consumer:VALUE, mouse:P1:P2, func:VALUE, socd:MODE[:PEER_KEY].
+        /// Specify socd:MODE:PEER_KEY (e.g. --key A --action socd:4:D) to pair two keys at once,
+        /// or set socd:MODE on two opposite keys sequentially.
         #[arg(long)]
         action: String,
         /// Save the profile but do not write it to the keyboard.
@@ -284,6 +285,9 @@ pub enum LedCommand {
         /// Reversed animation direction.
         #[arg(long)]
         backward: bool,
+        /// Forward animation direction.
+        #[arg(long, conflicts_with = "backward")]
+        forward: bool,
         /// Also store the effect in the active profile.
         #[arg(long)]
         save: bool,

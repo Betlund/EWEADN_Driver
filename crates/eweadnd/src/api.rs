@@ -146,16 +146,22 @@ pub fn handle(daemon: &Daemon, request: &Request) -> Response {
         return Response::no_content(204);
     }
 
+    if let Some(host) = request.header("host") {
+        if !is_loopback_host(host) {
+            return Response::error(403, "HTTP API 仅允许本机回环地址访问");
+        }
+    }
+
     let token = daemon.auth_token();
     let has_origin = request.header("origin").is_some();
     let path_is_health = request.segments == ["v1", "health"];
     if !token.is_empty() && !path_is_health && !bearer_matches(request, &token) {
         return Response::error(401, "需要 Authorization: Bearer <token>");
     }
-    if has_origin && token.is_empty() {
+    if has_origin && !path_is_health {
         return Response::error(
             403,
-            "出于安全原因，HTTP API 拒绝浏览器跨源请求；请通过 Unix socket 或配置 token 后使用",
+            "出于安全原因，HTTP API 拒绝浏览器跨源请求；请通过本机 CLI 或守护进程使用",
         );
     }
 
@@ -304,6 +310,25 @@ pub fn handle(daemon: &Daemon, request: &Request) -> Response {
     }
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim();
+    if let Some(after_open) = host.strip_prefix('[') {
+        let Some((addr, rest)) = after_open.split_once(']') else {
+            return false;
+        };
+        let port_ok = rest.is_empty()
+            || rest
+                .strip_prefix(':')
+                .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
+        return port_ok && addr == "::1";
+    }
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name.eq_ignore_ascii_case("127.0.0.1") || name.eq_ignore_ascii_case("localhost")
+}
+
 fn call(daemon: &Daemon, method: &str, params: Value) -> Response {
     match daemon.dispatch(method, params) {
         Ok(value) => Response::ok(value),
@@ -349,7 +374,7 @@ fn index() -> Value {
     json!({
         "name": "eweadn-driver",
         "schema": 1,
-        "description": "前瞻者 EWEADN X87 键盘 Linux 驱动 HTTP JSON API（读写）",
+        "description": "前行者 EWEADN X87 键盘 Linux 驱动 HTTP JSON API（读写）",
         "auth": "可选 Authorization: Bearer <token>",
         "endpoints": [
             {"method": "GET",   "path": "/v1/health", "description": "存活检查（无需鉴权）"},
@@ -659,8 +684,51 @@ mod tests {
         headers.insert("authorization".to_string(), "Bearer s3cret".to_string());
         let authorized = Request::from_parts("GET", "/v1/status", headers, Vec::new());
         assert_eq!(handle(&daemon, &authorized).status, 200);
-        // Health stays unauthenticated for monitoring.
-        assert_eq!(handle(&daemon, &request("GET", "/v1/health")).status, 200);
+
+        // Browser origin must remain blocked even with a valid Bearer token.
+        let mut cors_with_token = BTreeMap::new();
+        cors_with_token.insert("origin".to_string(), "http://evil.example".to_string());
+        cors_with_token.insert("authorization".to_string(), "Bearer s3cret".to_string());
+        let blocked = Request::from_parts("GET", "/v1/status", cors_with_token, Vec::new());
+        assert_eq!(handle(&daemon, &blocked).status, 403);
+
+        // Non-loopback Host headers (DNS rebinding) are rejected; loopback forms pass.
+        let mut bad_host = BTreeMap::new();
+        bad_host.insert("host".to_string(), "evil.example:8765".to_string());
+        bad_host.insert("authorization".to_string(), "Bearer s3cret".to_string());
+        assert_eq!(
+            handle(
+                &daemon,
+                &Request::from_parts("GET", "/v1/status", bad_host, Vec::new())
+            )
+            .status,
+            403
+        );
+        for host in ["127.0.0.1:8765", "localhost:8765", "[::1]:8765"] {
+            let mut ok_host = BTreeMap::new();
+            ok_host.insert("host".to_string(), host.to_string());
+            ok_host.insert("authorization".to_string(), "Bearer s3cret".to_string());
+            assert_eq!(
+                handle(
+                    &daemon,
+                    &Request::from_parts("GET", "/v1/status", ok_host, Vec::new())
+                )
+                .status,
+                200
+            );
+        }
+
+        // Health stays unauthenticated and allows monitoring probes.
+        let mut health_origin = BTreeMap::new();
+        health_origin.insert("origin".to_string(), "http://evil.example".to_string());
+        assert_eq!(
+            handle(
+                &daemon,
+                &Request::from_parts("GET", "/v1/health", health_origin, Vec::new())
+            )
+            .status,
+            200
+        );
     }
 
     #[test]
@@ -673,6 +741,30 @@ mod tests {
             handle(&daemon, &request("OPTIONS", "/v1/status")).status,
             204
         );
+    }
+
+    #[test]
+    fn editing_active_profile_resets_apply_state_to_idle() {
+        let test = TestDaemon::new();
+        let daemon = test.daemon();
+        let status = handle(&daemon, &request("GET", "/v1/status"));
+        let active_id = status.body["active_profile_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(status.body["apply"]["state"], "success");
+
+        let updated = handle(
+            &daemon,
+            &json_request(
+                "PATCH",
+                &format!("/v1/profiles/{active_id}"),
+                r#"{"keys":{"49":{"type":"keyboard","usage":29}}}"#,
+            ),
+        );
+        assert_eq!(updated.status, 200);
+        let status_after = handle(&daemon, &request("GET", "/v1/status"));
+        assert_eq!(status_after.body["apply"]["state"], "idle");
     }
 
     #[test]

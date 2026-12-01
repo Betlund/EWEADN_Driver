@@ -8,7 +8,7 @@
 //! | 1 | mouse | param1 | param2 | 0 |
 //! | 2 | keyboard | 0 | HID usage | 0 |
 //! | 3 | consumer | value low byte | value high byte | 0 |
-//! | 11 | SOCD | mode (1..4) | 0 | 0 |
+//! | 11 | SOCD | mode (1..4) | key1 usage | key2 usage |
 //! | 13 | function | value >> 16 | value >> 8 | value |
 //!
 //! Page types 6..10 and 12 are advanced keys that the classic X87 firmware does
@@ -109,8 +109,14 @@ pub enum Action {
     },
     /// SOCD (snap tap) conflict resolution mode.
     Socd {
-        /// 1 = first wins, 2 = second wins, 3 = last wins, 4 = neutral.
+        /// 1 = first key wins, 2 = second key wins, 3 = last wins, 4 = neutral.
         mode: u8,
+        /// Optional partner physical slot index (allows multiple pairs per profile).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer: Option<u8>,
+        /// Optional first-key physical slot index (`param2`, priority key for mode 1/2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first: Option<u8>,
     },
 }
 
@@ -154,7 +160,7 @@ impl Action {
                     (value & 0xFF) as u8,
                 )
             }
-            Action::Socd { mode } => {
+            Action::Socd { mode, .. } => {
                 if !(1..=4).contains(&mode) {
                     return Err(ProtoError::InvalidAction {
                         page_type: PageType::Socd as u8,
@@ -190,7 +196,20 @@ impl Action {
                     | (u32::from(slot.param2) << 8)
                     | u32::from(slot.param3),
             }),
-            Some(PageType::Socd) => Some(Action::Socd { mode: slot.param1 }),
+            Some(PageType::Socd) => {
+                let first = if slot.param2 != 0 {
+                    keymap()
+                        .key_by_default_usage(u16::from(slot.param2))
+                        .map(|key| key.slot)
+                } else {
+                    None
+                };
+                Some(Action::Socd {
+                    mode: slot.param1,
+                    peer: None,
+                    first,
+                })
+            }
             _ => None,
         }
     }
@@ -215,7 +234,7 @@ impl Action {
                 .func_action(*value)
                 .map(|definition| definition.label.clone())
                 .unwrap_or_else(|| format!("Func {value}")),
-            Action::Socd { mode } => catalog
+            Action::Socd { mode, .. } => catalog
                 .socd_mode(*mode)
                 .map(|definition| definition.label.clone())
                 .unwrap_or_else(|| format!("SOCD {mode}")),
@@ -231,7 +250,19 @@ impl Action {
             Action::Consumer { value } => catalog.consumer_action(*value).is_some(),
             Action::Mouse { param1, param2 } => catalog.mouse_action(*param1, *param2).is_some(),
             Action::Func { value } => catalog.func_action(*value).is_some(),
-            Action::Socd { mode } => catalog.socd_mode(*mode).is_some(),
+            Action::Socd { mode, peer, first } => {
+                if let Some(peer) = peer {
+                    if !keymap().is_remappable(*peer) {
+                        return Err(ProtoError::InvalidSlot(*peer));
+                    }
+                }
+                if let Some(first) = first {
+                    if !keymap().is_remappable(*first) {
+                        return Err(ProtoError::InvalidSlot(*first));
+                    }
+                }
+                catalog.socd_mode(*mode).is_some()
+            }
         };
         if known {
             Ok(())
@@ -260,6 +291,50 @@ impl Action {
 
 fn fixed_slot(slot: u8) -> bool {
     keymap().fixed_slots.contains(&slot)
+}
+
+fn resolve_socd_pair_order(
+    a_slot: u8,
+    a_first: Option<u8>,
+    b_slot: u8,
+    b_first: Option<u8>,
+) -> (u8, u8) {
+    let valid = |cand: Option<u8>| cand.filter(|&c| c == a_slot || c == b_slot);
+    if let Some(first) = valid(a_first).or_else(|| valid(b_first)) {
+        let second = if first == a_slot { b_slot } else { a_slot };
+        return (first, second);
+    }
+    let a_usage = keymap()
+        .key(a_slot)
+        .map(|key| key.default.param2)
+        .unwrap_or(0);
+    let b_usage = keymap()
+        .key(b_slot)
+        .map(|key| key.default.param2)
+        .unwrap_or(0);
+    if a_usage <= b_usage {
+        (a_slot, b_slot)
+    } else {
+        (b_slot, a_slot)
+    }
+}
+
+fn write_socd_pair(table: &mut KeyTable, mode: u8, first_slot: u8, second_slot: u8) -> bool {
+    let (Some(first), Some(second)) = (keymap().key(first_slot), keymap().key(second_slot)) else {
+        return false;
+    };
+    if first.slot == second.slot || fixed_slot(first.slot) || fixed_slot(second.slot) {
+        return false;
+    }
+    let signature = KeySlot::new(
+        PageType::Socd as u8,
+        mode,
+        first.default.param2,
+        second.default.param2,
+    );
+    table.slots[first.slot as usize] = signature;
+    table.slots[second.slot as usize] = signature;
+    true
 }
 
 /// The complete 128-slot key table.
@@ -305,38 +380,74 @@ impl KeyTable {
     pub fn with_overrides(overrides: &BTreeMap<u8, Action>) -> Result<KeyTable> {
         let mut table = KeyTable::factory_default();
 
-        let socd_entries: Vec<(u8, u8)> = overrides
+        #[derive(Clone, Copy)]
+        struct SocdEntry {
+            mode: u8,
+            peer: Option<u8>,
+            first: Option<u8>,
+        }
+
+        let socd_map: BTreeMap<u8, SocdEntry> = overrides
             .iter()
-            .filter_map(|(slot, action)| match action {
-                Action::Socd { mode } => Some((*slot, *mode)),
+            .filter_map(|(slot, action)| match *action {
+                Action::Socd { mode, peer, first }
+                    if (1..=4).contains(&mode)
+                        && !fixed_slot(*slot)
+                        && keymap().is_physical(*slot) =>
+                {
+                    Some((*slot, SocdEntry { mode, peer, first }))
+                }
                 _ => None,
             })
             .collect();
         let mut encoded_socd_slots: BTreeSet<u8> = BTreeSet::new();
-        if socd_entries.len() == 2 && socd_entries[0].1 == socd_entries[1].1 {
-            let mode = socd_entries[0].1;
-            let first = keymap().key(socd_entries[0].0).cloned();
-            let second = keymap().key(socd_entries[1].0).cloned();
-            if let (Some(first), Some(second)) = (first, second) {
-                if first.slot != second.slot && !fixed_slot(first.slot) && !fixed_slot(second.slot)
-                {
-                    // param2/param3 carry the HID usage (hex16) of both keys.
-                    let (low, high) = if first.default.param2 <= second.default.param2 {
-                        (first, second)
-                    } else {
-                        (second, first)
-                    };
-                    let signature = KeySlot::new(
-                        PageType::Socd as u8,
-                        mode,
-                        low.default.param2,
-                        high.default.param2,
-                    );
-                    table.slots[low.slot as usize] = signature;
-                    table.slots[high.slot as usize] = signature;
-                    encoded_socd_slots.insert(low.slot);
-                    encoded_socd_slots.insert(high.slot);
-                }
+
+        // Pass 1: explicit peer links support multiple independent SOCD pairs.
+        for (&slot, &entry) in &socd_map {
+            if encoded_socd_slots.contains(&slot) {
+                continue;
+            }
+            let Some(peer_slot) = entry.peer else {
+                continue;
+            };
+            if peer_slot == slot || encoded_socd_slots.contains(&peer_slot) {
+                continue;
+            }
+            let Some(&peer_entry) = socd_map.get(&peer_slot) else {
+                continue;
+            };
+            if peer_entry.mode != entry.mode {
+                continue;
+            }
+            if peer_entry.peer.is_some_and(|back| back != slot) {
+                continue;
+            }
+            let (first_slot, second_slot) =
+                resolve_socd_pair_order(slot, entry.first, peer_slot, peer_entry.first);
+            if write_socd_pair(&mut table, entry.mode, first_slot, second_slot) {
+                encoded_socd_slots.insert(slot);
+                encoded_socd_slots.insert(peer_slot);
+            }
+        }
+
+        // Pass 2: legacy configs omit `peer`; pair remaining `peer: None` entries by mode.
+        let mut by_mode: BTreeMap<u8, Vec<(u8, SocdEntry)>> = BTreeMap::new();
+        for (&slot, &entry) in &socd_map {
+            if !encoded_socd_slots.contains(&slot) && entry.peer.is_none() {
+                by_mode.entry(entry.mode).or_default().push((slot, entry));
+            }
+        }
+        for (mode, group) in by_mode {
+            if group.len() != 2 {
+                continue;
+            }
+            let (a_slot, a_entry) = group[0];
+            let (b_slot, b_entry) = group[1];
+            let (first_slot, second_slot) =
+                resolve_socd_pair_order(a_slot, a_entry.first, b_slot, b_entry.first);
+            if write_socd_pair(&mut table, mode, first_slot, second_slot) {
+                encoded_socd_slots.insert(a_slot);
+                encoded_socd_slots.insert(b_slot);
             }
         }
 
@@ -344,10 +455,7 @@ impl KeyTable {
             match action {
                 Action::Socd { .. } => {
                     // Encoded above when the pair is complete; otherwise keep
-                    // the factory default and let the UI show a hint.
-                    // Incomplete / inconsistent SOCD groups keep the factory
-                    // default; the GUI shows a hint instead of writing an
-                    // invalid signature that would disable the keys.
+                    // the factory default instead of writing an incomplete signature.
                     let _ = &encoded_socd_slots;
                 }
                 _ => table.set_action(*slot, action)?,
@@ -394,7 +502,23 @@ impl KeyTable {
 
     /// Semantic action of one slot, if it can be represented.
     pub fn action(&self, index: u8) -> Option<Action> {
-        self.slot(index).and_then(Action::from_slot)
+        let slot = self.slot(index)?;
+        if slot.page_type() == Some(PageType::Socd) && slot.param2 != 0 && slot.param3 != 0 {
+            let keymap = keymap();
+            if let (Some(k1), Some(k2)) = (
+                keymap.key_by_default_usage(u16::from(slot.param2)),
+                keymap.key_by_default_usage(u16::from(slot.param3)),
+            ) {
+                if index == k1.slot || index == k2.slot {
+                    return Some(Action::Socd {
+                        mode: slot.param1,
+                        peer: Some(if index == k1.slot { k2.slot } else { k1.slot }),
+                        first: Some(k1.slot),
+                    });
+                }
+            }
+        }
+        Action::from_slot(slot)
     }
 
     /// Overwrite a slot with a semantic action.
@@ -488,10 +612,28 @@ mod tests {
 
     #[test]
     fn socd_encoding() {
-        let slot = Action::Socd { mode: 3 }.to_slot().unwrap();
+        let slot = Action::Socd {
+            mode: 3,
+            peer: None,
+            first: None,
+        }
+        .to_slot()
+        .unwrap();
         assert_eq!(slot, KeySlot::new(11, 3, 0, 0));
-        assert!(Action::Socd { mode: 0 }.to_slot().is_err());
-        assert!(Action::Socd { mode: 5 }.to_slot().is_err());
+        assert!(Action::Socd {
+            mode: 0,
+            peer: None,
+            first: None
+        }
+        .to_slot()
+        .is_err());
+        assert!(Action::Socd {
+            mode: 5,
+            peer: None,
+            first: None
+        }
+        .to_slot()
+        .is_err());
     }
 
     #[test]
@@ -516,8 +658,22 @@ mod tests {
     fn socd_pair_writes_shared_signature_to_both_slots() {
         // A (slot 49, HID usage 4) + D (slot 51, usage 7), neutral mode.
         let overrides = BTreeMap::from([
-            (49u8, Action::Socd { mode: 4 }),
-            (51u8, Action::Socd { mode: 4 }),
+            (
+                49u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: None,
+                    first: None,
+                },
+            ),
+            (
+                51u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: None,
+                    first: None,
+                },
+            ),
         ]);
         let table = KeyTable::with_overrides(&overrides).unwrap();
         let signature = KeySlot::new(11, 4, 4, 7);
@@ -529,13 +685,34 @@ mod tests {
 
     #[test]
     fn incomplete_or_mismatched_socd_is_ignored() {
-        let single = BTreeMap::from([(49u8, Action::Socd { mode: 4 })]);
+        let single = BTreeMap::from([(
+            49u8,
+            Action::Socd {
+                mode: 4,
+                peer: None,
+                first: None,
+            },
+        )]);
         let table = KeyTable::with_overrides(&single).unwrap();
         assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
 
         let mismatched = BTreeMap::from([
-            (49u8, Action::Socd { mode: 4 }),
-            (51u8, Action::Socd { mode: 1 }),
+            (
+                49u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: None,
+                    first: None,
+                },
+            ),
+            (
+                51u8,
+                Action::Socd {
+                    mode: 1,
+                    peer: None,
+                    first: None,
+                },
+            ),
         ]);
         let table = KeyTable::with_overrides(&mismatched).unwrap();
         assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
@@ -546,12 +723,104 @@ mod tests {
     fn socd_requires_physical_keys() {
         // Slot 85 is the fixed Fn key and cannot participate in a pair.
         let overrides = BTreeMap::from([
-            (49u8, Action::Socd { mode: 4 }),
-            (85u8, Action::Socd { mode: 4 }),
+            (
+                49u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: None,
+                    first: None,
+                },
+            ),
+            (
+                85u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: None,
+                    first: None,
+                },
+            ),
         ]);
         let table = KeyTable::with_overrides(&overrides).unwrap();
         assert_eq!(table.slot(49).unwrap(), keymap().key(49).unwrap().default);
         assert_eq!(table.slot(85).unwrap(), keymap().key(85).unwrap().default);
+    }
+
+    #[test]
+    fn socd_supports_multiple_pairs_simultaneously() {
+        // A (49, usage 4) + D (51, usage 7), plus W (34, usage 26) + S (50, usage 22).
+        let overrides = BTreeMap::from([
+            (
+                49u8,
+                Action::Socd {
+                    mode: 3,
+                    peer: Some(51),
+                    first: Some(49),
+                },
+            ),
+            (
+                51u8,
+                Action::Socd {
+                    mode: 3,
+                    peer: Some(49),
+                    first: Some(49),
+                },
+            ),
+            (
+                34u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: Some(50),
+                    first: Some(34),
+                },
+            ),
+            (
+                50u8,
+                Action::Socd {
+                    mode: 4,
+                    peer: Some(34),
+                    first: Some(34),
+                },
+            ),
+        ]);
+        let table = KeyTable::with_overrides(&overrides).unwrap();
+        assert_eq!(table.slot(49).unwrap(), KeySlot::new(11, 3, 4, 7));
+        assert_eq!(table.slot(51).unwrap(), KeySlot::new(11, 3, 4, 7));
+        assert_eq!(table.slot(34).unwrap(), KeySlot::new(11, 4, 26, 22));
+        assert_eq!(table.slot(50).unwrap(), KeySlot::new(11, 4, 26, 22));
+    }
+
+    #[test]
+    fn socd_respects_first_key_priority_order() {
+        // Make D (slot 51, usage 7) the first key and A (slot 49, usage 4) the second key.
+        let overrides = BTreeMap::from([
+            (
+                49u8,
+                Action::Socd {
+                    mode: 1,
+                    peer: Some(51),
+                    first: Some(51),
+                },
+            ),
+            (
+                51u8,
+                Action::Socd {
+                    mode: 1,
+                    peer: Some(49),
+                    first: Some(51),
+                },
+            ),
+        ]);
+        let table = KeyTable::with_overrides(&overrides).unwrap();
+        assert_eq!(table.slot(49).unwrap(), KeySlot::new(11, 1, 7, 4));
+        assert_eq!(table.slot(51).unwrap(), KeySlot::new(11, 1, 7, 4));
+        assert_eq!(
+            table.action(49),
+            Some(Action::Socd {
+                mode: 1,
+                peer: Some(51),
+                first: Some(51),
+            })
+        );
     }
 
     #[test]

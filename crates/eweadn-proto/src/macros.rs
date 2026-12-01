@@ -186,8 +186,9 @@ pub fn decode_macros(payload: &[u8]) -> Result<Vec<Macro>> {
 
 /// Build the `SET_MACRO` request sequence for a set of macros.
 ///
-/// The pointer table is written first with the "is last" flag suppressed on all
-/// fragments, then the bodies are written at address 400.
+/// The pointer table is written first; when macro bodies follow at address 400
+/// the pointer-table fragments suppress `is_last`, otherwise the final pointer
+/// table fragment sets `is_last = true` so clearing all macros commits cleanly.
 pub fn build_set_macro_frames(macros: &[Macro]) -> Result<Vec<Frame>> {
     let payload = encode_macros(macros)?;
     let pointer_table = &payload[..MACRO_POINTER_TABLE_SIZE];
@@ -197,7 +198,7 @@ pub fn build_set_macro_frames(macros: &[Macro]) -> Result<Vec<Frame>> {
         pointer_table,
         Some(MACRO_POINTER_TABLE_SIZE),
         0,
-        false,
+        bodies.is_empty(),
     );
     if !bodies.is_empty() {
         frames.extend(build_packets(
@@ -300,7 +301,8 @@ mod tests {
     fn empty_macro_list_only_writes_pointer_table() {
         let frames = build_set_macro_frames(&[]).unwrap();
         assert_eq!(frames.len(), 8);
-        assert!(frames.iter().all(|frame| frame[6] == 0));
+        assert!(frames[..7].iter().all(|frame| frame[6] == 0));
+        assert_eq!(frames[7][6], 1);
     }
 
     #[test]

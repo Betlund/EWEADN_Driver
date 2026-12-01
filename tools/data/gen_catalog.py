@@ -252,25 +252,25 @@ LIGHTING_MODES = [
     # mode, id, name (Chinese), supports_color, supports_speed, direction, preview
     (0x00, "off", "关闭", False, False, "none", "off"),
     (0x01, "solid", "常亮", True, False, "none", "solid"),
-    (0x02, "press-light", "单点亮", True, False, "none", "press"),
-    (0x03, "release-off", "单熄灭", True, False, "none", "release"),
+    (0x02, "press-light", "单点亮", True, True, "none", "press"),
+    (0x03, "release-off", "单熄灭", True, True, "none", "release"),
     (0x04, "starry", "繁星点点", True, True, "none", "starry"),
     (0x05, "snow", "漫天飞雪", True, True, "none", "snow"),
-    (0x06, "blossom", "百花争艳", True, True, "none", "blossom"),
+    (0x06, "blossom", "百花争艳", False, True, "none", "blossom"),
     (0x07, "breathing", "动态呼吸", True, True, "none", "breathing"),
     (0x08, "spectrum", "光谱循环", False, True, "none", "spectrum"),
     (0x09, "spring", "彩泉涌动", True, True, "none", "spring"),
     (0x0A, "colorful", "多彩纵横", True, True, "2_3", "colorful"),
     (0x0B, "wave", "随波逐流", True, True, "0_1", "wave"),
     (0x0C, "peak-turn", "峰回路转", True, True, "0_1", "peak"),
-    (0x0D, "instant", "一触即发", True, False, "none", "instant"),
+    (0x0D, "instant", "一触即发", True, True, "none", "instant"),
     (0x0E, "double-hit", "一石二鸟", True, True, "none", "double"),
     (0x0F, "ripple", "涟漪扩散", True, True, "none", "ripple"),
     (0x10, "flow", "川流不息", True, True, "0_1", "flow"),
     (0x11, "mountain", "重峦叠嶂", True, True, "none", "mountain"),
     (0x12, "rain", "雨打芭蕉", True, True, "0_1", "rain"),
     (0x13, "shuttle", "斑斓穿梭", True, True, "none", "shuttle"),
-    (0x80, "custom", "自定义", True, True, "none", "custom"),
+    (0x80, "custom", "自定义", False, False, "none", "custom"),
     (0xFE, "heartbeat", "心动时刻", True, True, "none", "heartbeat"),
 ]
 
@@ -428,9 +428,9 @@ def build_actions(tables: dict) -> dict:
         )
 
     socd = [
-        {"value": 1, "label": "一优先", "desc": "同时按下时，先按下的优先"},
-        {"value": 2, "label": "二优先", "desc": "同时按下时，后按下的优先"},
-        {"value": 3, "label": "后击优先", "desc": "以后按下的方向为准"},
+        {"value": 1, "label": "第 1 键优先", "desc": "同时按下时，配对中的第 1 个按键始终优先"},
+        {"value": 2, "label": "第 2 键优先", "desc": "同时按下时，配对中的第 2 个按键始终优先"},
+        {"value": 3, "label": "后击优先", "desc": "同时按下时，以后按下的按键为准"},
         {"value": 4, "label": "中立", "desc": "同时按下时全部释放"},
     ]
 
@@ -492,15 +492,46 @@ def write_json(path: Path, value: dict) -> None:
         fh.write("\n")
 
 
+def layout_from_existing(path: Path) -> list[list[dict]]:
+    existing = load_json(path)
+    return [
+        [{"keyIndex": k["slot"], "code": k["usage"]} for k in row["keys"]]
+        for row in existing["rows"]
+    ]
+
+
+def tables_from_existing(path: Path) -> dict:
+    existing = load_json(path)
+    return {
+        "CONSUMER_MAP_HFD": [
+            {"value16": item["value"], "name": item["label"], "desc": item.get("desc", "")}
+            for item in existing["consumer"]
+        ],
+        "MOUSE_MAP_HFD": [
+            {
+                "valuePar1": item["param1"],
+                "valuePar2": item["param2"],
+                "name": item["label"],
+                "desc": item.get("desc", ""),
+            }
+            for item in existing["mouse"]
+        ],
+        "FUNC_MAP_HFD": [
+            {"value16": item["value"], "name": item["label"], "desc": item.get("desc", "")}
+            for item in existing["func"]
+        ],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tables", required=True, type=Path, help="vendor SDK tables JSON dump")
-    parser.add_argument("--layout", required=True, type=Path, help="resolved huafenda87 layout JSON")
+    parser.add_argument("--tables", type=Path, help="vendor SDK tables JSON dump (defaults to checked-in actions.json)")
+    parser.add_argument("--layout", type=Path, help="resolved huafenda87 layout JSON (defaults to checked-in keymap.json)")
     parser.add_argument("--outdir", default=Path("crates/eweadn-proto/data"), type=Path)
     args = parser.parse_args()
 
-    tables = load_json(args.tables)
-    layout87 = load_json(args.layout)
+    tables = load_json(args.tables) if args.tables else tables_from_existing(args.outdir / "actions.json")
+    layout87 = load_json(args.layout) if args.layout else layout_from_existing(args.outdir / "keymap.json")
 
     keymap = build_keymap(layout87)
     actions = build_actions(tables)

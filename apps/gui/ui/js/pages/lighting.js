@@ -12,7 +12,7 @@ import { lightingMode, lightingModes } from "../catalog.js";
 import { debounce, errorText, hexToRgb, normalizeHex, rgbToHex } from "../format.js";
 
 const PRESETS = ["#7C8CFF", "#38D6C9", "#FF5D73", "#F5A524", "#B07CFF", "#4ADE80", "#FFFFFF", "#FF8A3D"];
-const HEARTBEAT_MODES = ["舒缓", "标准", "激昂"];
+const HEARTBEAT_MODES = ["心形呼吸", "背景呼吸", "同时呼吸", "常亮"];
 
 const DEFAULT_LED = () => ({
   mode: 1,
@@ -172,7 +172,7 @@ export function createLightingPage() {
     const secondarySwatch = h("input", {
       type: "color",
       value: modeColorB(),
-      "aria-label": "渐变辅助色",
+      "aria-label": "背景辅助色",
       onInput: (event) => {
         led.secondary_rgb = hexToRgb(event.target.value.toUpperCase());
         refreshUI({ skipSecondary: true });
@@ -184,7 +184,7 @@ export function createLightingPage() {
       type: "text",
       value: modeColorB(),
       maxlength: "7",
-      "aria-label": "渐变辅助色十六进制值",
+      "aria-label": "背景辅助色十六进制值",
       onInput: () => {
         const normalized = normalizeHex(secondaryHex.value);
         if (normalized) {
@@ -202,7 +202,7 @@ export function createLightingPage() {
     const colorMode = segmented({
       options: [
         { value: 0, label: "单色" },
-        { value: 1, label: "渐变" },
+        { value: 1, label: "幻彩" },
       ],
       value: led.color_mode,
       ariaLabel: "色彩模式",
@@ -225,11 +225,11 @@ export function createLightingPage() {
       { class: "color-row" },
       h("span", { class: "color-swatch" }, secondarySwatch),
       secondaryHex,
-      h("span", { class: "field-hint", text: "渐变终点色" })
+      h("span", { class: "field-hint", text: "背景辅助色（心动时刻）" })
     );
 
     const colorNoteText = h("span", {
-      text: "颜色会保存到方案；点「应用到键盘」后生效。渐变模式下键盘在两种颜色之间流动。",
+      text: "颜色会保存到方案；点「应用到键盘」后生效。幻彩模式下键盘自动循环彩色灯效。",
     });
     const colorBlock = h(
       "div",
@@ -317,7 +317,7 @@ export function createLightingPage() {
     const heartbeat = segmented({
       options: HEARTBEAT_MODES.map((label, index) => ({ value: index, label })),
       value: led.effect_mode_type || 0,
-      ariaLabel: "心跳节奏",
+      ariaLabel: "心动子模式",
       onChange: (value) => {
         led.effect_mode_type = value;
         refreshUI();
@@ -327,7 +327,7 @@ export function createLightingPage() {
     const heartbeatRow = h(
       "div",
       { class: "submode-row" },
-      h("span", { class: "panel-block-label" }, icon("zap", { size: 12 }), "心跳节奏"),
+      h("span", { class: "panel-block-label" }, icon("zap", { size: 12 }), "心动子模式"),
       heartbeat.el
     );
 
@@ -497,6 +497,14 @@ export function createLightingPage() {
     });
 
     if (refs.current) {
+      const isHeartbeat = mode.id === "heartbeat";
+      const colorDesc = supportsColor
+        ? isHeartbeat
+          ? "心形与背景双色"
+          : led.color_mode === 1
+            ? "幻彩循环"
+            : "单色常亮"
+        : "内置配色";
       refs.current.replaceChildren(
         h("span", { class: "current-mode-swatch", style: { "--preview-a": modeColorA() } }),
         h(
@@ -505,24 +513,27 @@ export function createLightingPage() {
           h("span", { class: "current-mode-name", text: mode.name || "—" }),
           h("span", {
             class: "current-mode-sub",
-            text: `${mode.id || ""} · ${supportsColor ? (led.color_mode === 1 ? "双色渐变" : "单色常亮") : "内置配色"}${
-              supportsSpeed ? ` · 速度 ${led.speed}/5` : ""
-            }`,
+            text: `${mode.id || ""} · ${colorDesc}${supportsSpeed ? ` · 速度 ${led.speed}/5` : ""}`,
           })
         ),
         h("span", { class: "chip chip--outline", text: `亮度 ${led.brightness}/5` })
       );
     }
 
+    const isHeartbeat = mode.id === "heartbeat";
+    const singleColorDisabled = !supportsColor || (led.color_mode === 1 && !isHeartbeat);
     if (refs.colorBlock) refs.colorBlock.classList.toggle("is-disabled", !supportsColor);
-    if (refs.swatch) refs.swatch.disabled = !supportsColor;
-    if (refs.hexInput) refs.hexInput.disabled = !supportsColor;
-    if (refs.secondarySwatch) refs.secondarySwatch.disabled = !supportsColor;
-    if (refs.secondaryHex) refs.secondaryHex.disabled = !supportsColor;
-    if (refs.presets) [...refs.presets.children].forEach((btn) => (btn.disabled = !supportsColor));
-    if (refs.colorMode) refs.colorMode.set(led.color_mode);
-    if (refs.colorMode) refs.colorMode.setDisabled(!supportsColor);
-    if (refs.secondaryRow) refs.secondaryRow.classList.toggle("hidden", !(supportsColor && led.color_mode === 1));
+    if (refs.swatch) refs.swatch.disabled = singleColorDisabled;
+    if (refs.hexInput) refs.hexInput.disabled = singleColorDisabled;
+    if (refs.secondarySwatch) refs.secondarySwatch.disabled = !(supportsColor && isHeartbeat);
+    if (refs.secondaryHex) refs.secondaryHex.disabled = !(supportsColor && isHeartbeat);
+    if (refs.presets) [...refs.presets.children].forEach((btn) => (btn.disabled = singleColorDisabled));
+    if (refs.colorMode) {
+      refs.colorMode.set(led.color_mode);
+      refs.colorMode.setDisabled(!supportsColor || isHeartbeat);
+      refs.colorMode.el.classList.toggle("hidden", isHeartbeat || !supportsColor);
+    }
+    if (refs.secondaryRow) refs.secondaryRow.classList.toggle("hidden", !(supportsColor && isHeartbeat));
     if (refs.swatch && !options.skipHex) refs.swatch.value = modeColorA();
     if (refs.hexInput && !options.skipHex && document.activeElement !== refs.hexInput) refs.hexInput.value = modeColorA();
     if (refs.secondarySwatch && !options.skipSecondary) refs.secondarySwatch.value = modeColorB();
@@ -548,12 +559,14 @@ export function createLightingPage() {
       refs.direction.set(Boolean(led.backward));
       refs.direction.setDisabled(!supportsDirection);
     }
-    if (refs.heartbeatRow) refs.heartbeatRow.classList.toggle("hidden", mode.id !== "heartbeat");
+    if (refs.heartbeatRow) refs.heartbeatRow.classList.toggle("hidden", !isHeartbeat);
     if (refs.heartbeat) refs.heartbeat.set(led.effect_mode_type || 0);
     if (refs.colorNoteText) {
-      refs.colorNoteText.textContent = supportsColor
-        ? "颜色会保存到方案；点「应用到键盘」后生效。渐变模式下键盘在两种颜色之间流动。"
-        : "该灯效使用内置自动配色，无需选择颜色。";
+      refs.colorNoteText.textContent = !supportsColor
+        ? "该灯效使用内置自动配色，无需选择颜色。"
+        : isHeartbeat
+          ? "心动时刻可分别设置心形主色与背景辅助色；点「应用到键盘」后生效。"
+          : "颜色会保存到方案；点「应用到键盘」后生效。幻彩模式下键盘自动循环彩色灯效。";
     }
     if (refs.strip) setStripColors(refs.strip);
   }
@@ -637,9 +650,12 @@ export function createLightingPage() {
     destroy() {
       alive = false;
       if (syncTimer) {
-        syncTimer();
+        syncTimer.flush();
         syncTimer = null;
       }
+    },
+    flush() {
+      return syncTimer ? syncTimer.flush() : Promise.resolve();
     },
   };
 }

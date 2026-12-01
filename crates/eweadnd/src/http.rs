@@ -232,7 +232,7 @@ mod tests {
         let address = handle.http_addr.expect("HTTP listener");
         let mut stream = TcpStream::connect(("127.0.0.1", address.port())).unwrap();
         let request = format!(
-            "POST /v1/profiles HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            "POST /v1/profiles HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             MAX_BODY_BYTES + 1
         );
         stream.write_all(request.as_bytes()).unwrap();

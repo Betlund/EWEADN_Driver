@@ -120,6 +120,31 @@ pub fn build_sized_request(cmd: Command, content_size: usize) -> Vec<Frame> {
 
 /// Reassemble response payloads into the logical data area bytes.
 pub fn reassemble(responses: &[Response], total_len: usize) -> Vec<u8> {
+    if responses.is_empty() || total_len == 0 {
+        return Vec::new();
+    }
+    if responses
+        .iter()
+        .all(|response| usize::from(response.addr) < total_len)
+    {
+        let mut buffer = vec![0u8; total_len];
+        let mut max_end = 0usize;
+        for response in responses {
+            let start = usize::from(response.addr);
+            let slice = if response.len_or_type > 0 {
+                response.payload_slice()
+            } else {
+                &response.payload[..]
+            };
+            let end = (start + slice.len()).min(total_len);
+            let copy_len = end.saturating_sub(start);
+            buffer[start..end].copy_from_slice(&slice[..copy_len]);
+            max_end = max_end.max(end);
+        }
+        buffer.truncate(max_end);
+        return buffer;
+    }
+
     let mut buffer = Vec::with_capacity(total_len);
     for response in responses {
         buffer.extend_from_slice(&response.payload);
@@ -259,6 +284,35 @@ mod tests {
         let joined = reassemble(&[response, Response::parse(&second).unwrap()], 60);
         assert_eq!(joined.len(), 60);
         assert_eq!(&joined[56..60], &[0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn reassemble_places_fragments_by_address_offset() {
+        let mut first = [0u8; 64];
+        first[0] = 0x55;
+        first[1] = 0x12;
+        first[2] = 56;
+        first[3..5].copy_from_slice(&0u16.to_le_bytes());
+        first[8..64].fill(0xAA);
+
+        let mut second = [0u8; 64];
+        second[0] = 0x55;
+        second[1] = 0x12;
+        second[2] = 8;
+        second[3..5].copy_from_slice(&56u16.to_le_bytes());
+        second[8..16].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // Out-of-order fragments must still land at their echoed addresses.
+        let joined = reassemble(
+            &[
+                Response::parse(&second).unwrap(),
+                Response::parse(&first).unwrap(),
+            ],
+            64,
+        );
+        assert_eq!(joined.len(), 64);
+        assert!(joined[..56].iter().all(|&b| b == 0xAA));
+        assert_eq!(&joined[56..64], &[1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

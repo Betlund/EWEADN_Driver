@@ -178,6 +178,18 @@ impl DeviceInfo {
     pub fn firmware_healthy(&self) -> bool {
         self.firmware_status == 0
     }
+
+    /// Parse `firmware_version` (`"1.23"`) into `(major, minor)`.
+    pub fn firmware_version_tuple(&self) -> Option<(u16, u16)> {
+        let (major, minor) = self.firmware_version.trim().split_once('.')?;
+        Some((major.parse().ok()?, minor.parse().ok()?))
+    }
+
+    /// Classic X87 enables hardware SOCD starting from firmware `1.23`.
+    pub fn supports_socd(&self) -> bool {
+        self.firmware_version_tuple()
+            .is_some_and(|version| version >= (1, 23))
+    }
 }
 
 /// Performance / system configuration (`GET_GAME_MODE` 0x11, `SET_GAME_MODE` 0x21).
@@ -456,6 +468,12 @@ impl LedEffect {
                 message: "color mode must be 0 or 1",
             });
         }
+        if self.mode == 0xFE && self.effect_mode_type > 3 {
+            return Err(ProtoError::MalformedPayload {
+                command: "SET_LED_EFFECT",
+                message: "heartbeat effect_mode_type must be 0..=3",
+            });
+        }
         Ok(())
     }
 }
@@ -703,6 +721,26 @@ mod tests {
             ..LedEffect::default()
         };
         assert!(effect.validate().is_err());
+
+        let mut heartbeat = LedEffect {
+            mode: 0xFE,
+            effect_mode_type: 3,
+            ..LedEffect::default()
+        };
+        assert!(heartbeat.validate().is_ok());
+        heartbeat.effect_mode_type = 4;
+        assert!(heartbeat.validate().is_err());
+    }
+
+    #[test]
+    fn firmware_socd_version_gate() {
+        let mut info = DeviceInfo::decode(&device_info_payload()).unwrap();
+        assert_eq!(info.firmware_version_tuple(), Some((1, 8)));
+        assert!(!info.supports_socd());
+        info.firmware_version = "1.23".to_string();
+        assert!(info.supports_socd());
+        info.firmware_version = "2.00".to_string();
+        assert!(info.supports_socd());
     }
 
     #[test]

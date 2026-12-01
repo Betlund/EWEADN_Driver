@@ -388,8 +388,9 @@ function openProfileMenu() {
         type: "button",
         role: "menuitemradio",
         "aria-checked": String(isSelected),
-        onClick: () => {
+        onClick: async () => {
           closeProfileMenu(false);
+          await refs.page?.flush?.();
           selectProfile(profile.id);
         },
       },
@@ -453,6 +454,7 @@ async function applySelectedProfile() {
   applyInFlight = true;
   updateTopbar();
   try {
+    await refs.page?.flush?.();
     const result = await api.profileActivate(selected.id);
     if (result?.reason) toast("info", result.reason);
     else toast("success", `已把「${selected.name}」写入键盘`);

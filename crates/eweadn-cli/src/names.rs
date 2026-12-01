@@ -219,7 +219,7 @@ pub fn parse_number(text: &str) -> Option<u64> {
 /// * `consumer:VALUE`
 /// * `mouse:PARAM1:PARAM2`
 /// * `func:VALUE`
-/// * `socd:MODE`
+/// * `socd:MODE` or `socd:MODE:PEER_KEY`
 pub fn action(spec: &str) -> Result<Action, String> {
     let (kind, rest) = spec
         .split_once(':')
@@ -272,10 +272,31 @@ pub fn action(spec: &str) -> Result<Action, String> {
             Ok(Action::Func { value })
         }
         "socd" => {
-            let mode = parse_number(rest)
+            let (mode_part, peer_part) = match rest.split_once(':') {
+                Some((m, p)) => (m.trim(), Some(p.trim())),
+                None => (rest, None),
+            };
+            let mode = parse_number(mode_part)
                 .and_then(|value| u8::try_from(value).ok())
                 .ok_or_else(|| format!("SOCD 模式无效: {rest}"))?;
-            Ok(Action::Socd { mode })
+            let peer = match peer_part {
+                Some(peer_name) if !peer_name.is_empty() => {
+                    let peer_slot = key_slot(peer_name)?;
+                    if !keymap().is_remappable(peer_slot) {
+                        return Err(format!(
+                            "{} 键由固件固定，无法参与 SOCD",
+                            slot_label(peer_slot)
+                        ));
+                    }
+                    Some(peer_slot)
+                }
+                _ => None,
+            };
+            Ok(Action::Socd {
+                mode,
+                peer,
+                first: None,
+            })
         }
         other => Err(format!(
             "未知动作类型「{other}」，可用: keyboard / consumer / mouse / func / socd"
@@ -285,6 +306,16 @@ pub fn action(spec: &str) -> Result<Action, String> {
 
 /// Describe an action in one line using catalog labels.
 pub fn describe_action(action: &Action) -> String {
+    if let Action::Socd {
+        peer: Some(peer), ..
+    } = action
+    {
+        return format!(
+            "{} · 与 {} 配对",
+            action.label(),
+            keymap().slot_label(*peer)
+        );
+    }
     action.label()
 }
 
@@ -383,7 +414,22 @@ mod tests {
             }
         );
         assert_eq!(action("func:11").unwrap(), Action::Func { value: 11 });
-        assert_eq!(action("socd:4").unwrap(), Action::Socd { mode: 4 });
+        assert_eq!(
+            action("socd:4").unwrap(),
+            Action::Socd {
+                mode: 4,
+                peer: None,
+                first: None
+            }
+        );
+        assert_eq!(
+            action("socd:1:D").unwrap(),
+            Action::Socd {
+                mode: 1,
+                peer: Some(51),
+                first: None
+            }
+        );
         assert!(action("bogus:1").is_err());
     }
 

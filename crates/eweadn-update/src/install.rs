@@ -22,8 +22,34 @@ pub struct InstallReport {
     pub installed: Vec<String>,
 }
 
-/// Pick the Linux x86_64 tarball among the release assets.
+const KNOWN_ARCHES: [&str; 4] = ["x86_64", "aarch64", "arm64", "riscv64"];
+
+fn arch_matches(name: &str, arch: &str) -> bool {
+    match arch {
+        "aarch64" | "arm64" => name.contains("aarch64") || name.contains("arm64"),
+        other => name.contains(other),
+    }
+}
+
+fn has_any_known_arch(name: &str) -> bool {
+    KNOWN_ARCHES.iter().any(|arch| name.contains(arch))
+}
+
+fn is_non_linux_target(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("darwin")
+        || lower.contains("macos")
+        || lower.contains("windows")
+        || lower.contains("win32")
+        || lower.contains("win64")
+}
+
+/// Pick the Linux release tarball matching the current CPU architecture.
 fn select_tarball(assets: &[Asset]) -> Option<&Asset> {
+    select_tarball_for_arch(assets, std::env::consts::ARCH)
+}
+
+fn select_tarball_for_arch<'a>(assets: &'a [Asset], arch: &str) -> Option<&'a Asset> {
     let candidates: Vec<&Asset> = assets
         .iter()
         .filter(|asset| asset.name.ends_with(".tar.gz") && !asset.name.ends_with(".tar.gz.sha256"))
@@ -31,14 +57,19 @@ fn select_tarball(assets: &[Asset]) -> Option<&Asset> {
     candidates
         .iter()
         .copied()
-        .find(|asset| asset.name.contains("x86_64") && asset.name.contains("linux"))
+        .find(|asset| asset.name.contains("linux") && arch_matches(&asset.name, arch))
         .or_else(|| {
             candidates
                 .iter()
                 .copied()
-                .find(|asset| asset.name.contains("x86_64"))
+                .find(|asset| arch_matches(&asset.name, arch) && !is_non_linux_target(&asset.name))
         })
-        .or_else(|| candidates.first().copied())
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|asset| !has_any_known_arch(&asset.name) && !is_non_linux_target(&asset.name))
+        })
 }
 
 /// Pick the matching checksum file (`SHA256SUMS` is what the release workflow
@@ -270,14 +301,35 @@ mod tests {
     }
 
     #[test]
-    fn prefers_linux_x86_64_tarball() {
+    fn prefers_matching_arch_tarball() {
         let assets = vec![
             asset("eweadn-0.2.0-aarch64-unknown-linux-gnu.tar.gz"),
             asset("eweadn-0.2.0-x86_64-unknown-linux-gnu.tar.gz"),
             asset("SHA256SUMS"),
         ];
-        let tarball = select_tarball(&assets).unwrap();
-        assert_eq!(tarball.name, "eweadn-0.2.0-x86_64-unknown-linux-gnu.tar.gz");
+        assert_eq!(
+            select_tarball_for_arch(&assets, "x86_64").unwrap().name,
+            "eweadn-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+        );
+        assert_eq!(
+            select_tarball_for_arch(&assets, "aarch64").unwrap().name,
+            "eweadn-0.2.0-aarch64-unknown-linux-gnu.tar.gz"
+        );
+    }
+
+    #[test]
+    fn rejects_foreign_arch_when_current_arch_missing() {
+        let assets = vec![
+            asset("eweadn-0.2.0-aarch64-unknown-linux-gnu.tar.gz"),
+            asset("SHA256SUMS"),
+        ];
+        assert!(select_tarball_for_arch(&assets, "x86_64").is_none());
+
+        let untagged = vec![asset("eweadn-0.2.0.tar.gz"), asset("SHA256SUMS")];
+        assert_eq!(
+            select_tarball_for_arch(&untagged, "x86_64").unwrap().name,
+            "eweadn-0.2.0.tar.gz"
+        );
     }
 
     #[test]

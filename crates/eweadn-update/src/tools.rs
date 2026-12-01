@@ -7,6 +7,8 @@
 
 use crate::UpdateError;
 use std::collections::HashMap;
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,7 +37,13 @@ fn github_token() -> Option<String> {
         })
 }
 
-fn apply_headers(command: &mut Command) {
+fn apply_proto_guard(command: &mut Command, url: &str) {
+    if url.starts_with("https://") {
+        command.args(["--proto", "=https"]);
+    }
+}
+
+fn apply_api_headers(command: &mut Command) {
     command
         .arg("--header")
         .arg("Accept: application/vnd.github+json");
@@ -49,10 +57,19 @@ fn apply_headers(command: &mut Command) {
     }
 }
 
+fn apply_download_headers(command: &mut Command) {
+    // Public release asset downloads redirect to external CDNs; omit
+    // Authorization so GitHub tokens are never leaked across redirects.
+    command
+        .arg("--header")
+        .arg(format!("User-Agent: {USER_AGENT}"));
+}
+
 /// GET a URL and return `(status_code, body)`.
 pub fn curl_get(url: &str) -> Result<(u16, String), UpdateError> {
     ensure_tool("curl")?;
-    let tmp = unique_temp_path("eweadn-update-response");
+    let temp = TempDir::new("eweadn-update-response")?;
+    let tmp = temp.path().join("body.json");
     let mut command = Command::new("curl");
     command
         .args([
@@ -65,7 +82,8 @@ pub fn curl_get(url: &str) -> Result<(u16, String), UpdateError> {
         ])
         .arg(&tmp)
         .args(["--write-out", "%{http_code}"]);
-    apply_headers(&mut command);
+    apply_proto_guard(&mut command, url);
+    apply_api_headers(&mut command);
     command.arg(url);
     let output = command
         .output()
@@ -75,7 +93,6 @@ pub fn curl_get(url: &str) -> Result<(u16, String), UpdateError> {
         .parse::<u16>()
         .unwrap_or(0);
     let body = std::fs::read_to_string(&tmp).unwrap_or_default();
-    let _ = std::fs::remove_file(&tmp);
     if !output.status.success() && status == 0 {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(UpdateError::Http(if message.is_empty() {
@@ -103,7 +120,8 @@ pub fn curl_download(url: &str, destination: &Path) -> Result<(), UpdateError> {
         "--output",
     ]);
     command.arg(destination);
-    apply_headers(&mut command);
+    apply_proto_guard(&mut command, url);
+    apply_download_headers(&mut command);
     command.arg(url);
     let output = command
         .output()
@@ -213,22 +231,38 @@ fn collect_binaries(
     Ok(())
 }
 
-pub fn unique_temp_dir(prefix: &str) -> Result<PathBuf, UpdateError> {
-    let suffix = SystemTime::now()
+fn random_u64() -> u64 {
+    let mut bytes = [0u8; 8];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .is_ok()
+    {
+        return u64::from_le_bytes(bytes);
+    }
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("{prefix}-{}-{suffix}", std::process::id()));
-    std::fs::create_dir_all(&path)?;
-    Ok(path)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ u64::from(std::process::id())
 }
 
-pub fn unique_temp_path(prefix: &str) -> PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    std::env::temp_dir().join(format!("{prefix}-{}-{suffix}", std::process::id()))
+pub fn unique_temp_dir(prefix: &str) -> Result<PathBuf, UpdateError> {
+    let base = std::env::temp_dir();
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    for attempt in 0..32u32 {
+        let path = base.join(format!(
+            "{prefix}-{}-{:016x}",
+            std::process::id(),
+            random_u64().wrapping_add(u64::from(attempt))
+        ));
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(UpdateError::Install("无法创建安全临时目录".to_string()))
 }
 
 /// Best-effort temporary directory cleanup.

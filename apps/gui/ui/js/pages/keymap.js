@@ -13,9 +13,11 @@ import {
   actionInfo,
   actionKey,
   actionsData,
+  allKeys,
   isFactoryDefault,
   isFixedSlot,
   keyBySlot,
+  slotLabel,
 } from "../catalog.js";
 import { debounce, errorText } from "../format.js";
 
@@ -381,7 +383,7 @@ export function createKeymapPage() {
       onClose: () => {
         drawer = null;
         drawerSlot = null;
-        saveTimer?.();
+        saveTimer?.flush();
         updateChrome();
         if (pendingRebuild) {
           pendingRebuild = false;
@@ -411,25 +413,64 @@ export function createKeymapPage() {
       restoreBtn.disabled = !action || isFactoryDefault(key, action);
     }
 
+    function effectivePeerOf(targetSlot) {
+      const target = Number(targetSlot);
+      const entry = keys[target];
+      if (entry?.type !== "socd") return null;
+      if (entry.peer != null) {
+        const p = Number(entry.peer);
+        if (p !== target && keys[p]?.type === "socd" && (keys[p].peer == null || Number(keys[p].peer) === target)) {
+          return p;
+        }
+        return null;
+      }
+      const unpairedSameMode = Object.entries(keys)
+        .filter(([, a]) => a?.type === "socd" && a.peer == null && a.mode === entry.mode)
+        .map(([s]) => Number(s));
+      if (unpairedSameMode.length === 2) {
+        return unpairedSameMode.find((s) => s !== target) ?? null;
+      }
+      return null;
+    }
+
+    function cleanupPeer(targetSlot) {
+      const peer = effectivePeerOf(targetSlot);
+      if (peer != null && keys[peer]?.type === "socd") {
+        keys[peer] = { type: "socd", mode: keys[peer].mode };
+      }
+    }
+
+    function linkSocdPair(slotA, slotB, modeVal, firstSlot = slotA) {
+      const a = Number(slotA);
+      const b = Number(slotB);
+      const first = Number(firstSlot) === b ? b : a;
+      if (effectivePeerOf(a) !== b) cleanupPeer(a);
+      if (effectivePeerOf(b) !== a) cleanupPeer(b);
+      keys[a] = { type: "socd", mode: modeVal, peer: b, first };
+      keys[b] = { type: "socd", mode: modeVal, peer: a, first };
+    }
+
     function setAction(action) {
       if (action?.type === "socd") {
-        // The firmware stores one SOCD signature in both slots of a key pair;
-        // a lone or mode-mismatched entry would disable the keys entirely, so
-        // keep the pair consistent while editing (one pair per profile for now).
-        const peers = Object.entries(keys).filter(
-          ([peerSlot, peerAction]) => Number(peerSlot) !== Number(slot) && peerAction?.type === "socd"
-        );
-        if (peers.length >= 2) {
-          toast("error", "当前方案已有一对 SOCD 按键；请先恢复其中一个，再设置新的配对");
-          return;
+        const currentPeer = effectivePeerOf(slot);
+        if (currentPeer != null) {
+          const first = keys[slot]?.first ?? slot;
+          linkSocdPair(slot, currentPeer, action.mode, first);
+        } else {
+          const waiting = Object.keys(keys)
+            .map(Number)
+            .find((s) => s !== Number(slot) && keys[s]?.type === "socd" && effectivePeerOf(s) == null);
+          if (waiting != null) {
+            linkSocdPair(waiting, slot, action.mode, waiting);
+          } else {
+            keys[slot] = { type: "socd", mode: action.mode };
+          }
         }
-        if (peers.length === 1 && peers[0][1].mode !== action.mode) {
-          toast("error", "一对 SOCD 按键必须使用相同模式，请让两个按键选择同一模式");
-          return;
-        }
+      } else {
+        cleanupPeer(slot);
+        if (!action) delete keys[slot];
+        else keys[slot] = action;
       }
-      if (!action) delete keys[slot];
-      else keys[slot] = action;
       renderCurrent();
       updateChrome();
       scheduleSave();
@@ -538,22 +579,79 @@ export function createKeymapPage() {
           (item) => `FN ${item.value}`
         );
       } else if (activeTab === "socd") {
-        const socdPeers = Object.entries(keys).filter(
-          ([peerSlot, peerAction]) => Number(peerSlot) !== Number(slot) && peerAction?.type === "socd"
-        );
+        const peer = effectivePeerOf(slot);
+        const firstSlot = Number(keys[slot]?.first ?? (peer != null ? Math.min(Number(slot), peer) : slot));
+        const secondSlot = peer != null ? (firstSlot === Number(slot) ? peer : Number(slot)) : null;
         const pairState =
-          socdPeers.length === 1
-            ? `已与「${keyBySlot(Number(socdPeers[0][0]))?.label || "?"}」配对，两个按键会同时生效`
-            : socdPeers.length === 0
-              ? "尚未配对：请再到相反方向的另一个按键上设置相同的 SOCD 模式（例如 A 和 D）"
-              : "当前方案已有其它 SOCD 配对；只支持一对，请先恢复其中一个";
+          peer != null
+            ? `已与「${slotLabel(peer)}」配对（第 1 键：${slotLabel(firstSlot)} · 第 2 键：${slotLabel(secondSlot)}），支持多组独立配对`
+            : "尚未配对：请再到相反方向的另一个按键上设置 SOCD（例如 A 和 D），或在下方直接指定配对键";
+
+        const dev = store.snapshot?.device;
+        const fw = dev?.state === "ready" ? dev?.info?.firmware_version : null;
+        if (fw) {
+          const [maj, min] = String(fw).split(".").map(Number);
+          if (Number.isFinite(maj) && Number.isFinite(min) && maj * 100 + min < 123) {
+            listHost.append(
+              h("div", { class: "panel-note", style: { marginBottom: "8px" } }, icon("alert-triangle", { size: 12 }), `经典 X87 需固件 v1.23 及以上才支持硬件 SOCD（当前固件 v${fw}）`)
+            );
+          }
+        }
+
+        const peerSelect = h(
+          "select",
+          {
+            class: "input",
+            "aria-label": "SOCD 配对按键",
+            style: { flex: "1", minWidth: "0" },
+            onChange: () => {
+              const nextPeer = peerSelect.value === "" ? null : Number(peerSelect.value);
+              const modeVal = keys[slot]?.type === "socd" ? keys[slot].mode : 3;
+              if (nextPeer == null) {
+                cleanupPeer(slot);
+                if (keys[slot]?.type === "socd") keys[slot] = { type: "socd", mode: modeVal };
+              } else {
+                linkSocdPair(slot, nextPeer, modeVal, slot);
+              }
+              renderCurrent();
+              updateChrome();
+              scheduleSave();
+              renderTab();
+            },
+          },
+          h("option", { value: "", text: "配对键：等待选择另一键…" }),
+          ...allKeys()
+            .filter((k) => Number(k.slot) !== Number(slot) && !isFixedSlot(k.slot))
+            .map((k) => h("option", { value: String(k.slot), selected: Number(k.slot) === peer, text: `配对：${k.label || "Space"} (Slot ${k.slot})` }))
+        );
+        const swapBtn =
+          peer != null
+            ? h(
+                "button",
+                {
+                  class: "btn btn-secondary btn-sm",
+                  type: "button",
+                  onClick: () => {
+                    const nextFirst = firstSlot === Number(slot) ? peer : Number(slot);
+                    linkSocdPair(slot, peer, keys[slot].mode, nextFirst);
+                    renderCurrent();
+                    updateChrome();
+                    scheduleSave();
+                    renderTab();
+                  },
+                },
+                "互换 1/2 键"
+              )
+            : null;
+
         listHost.append(
           h(
             "div",
             { class: "action-group-label" },
             h("span", { text: "SOCD（同键冲突消除）" }),
             h("span", { class: "action-row-desc", text: pairState })
-          )
+          ),
+          h("div", { class: "row", style: { gap: "8px", marginBottom: "8px", alignItems: "center" } }, peerSelect, swapBtn)
         );
         groupedList(
           actions.socd,
@@ -695,9 +793,12 @@ export function createKeymapPage() {
       alive = false;
       removeDrawer();
       if (saveTimer) {
-        saveTimer();
+        saveTimer.flush();
         saveTimer = null;
       }
+    },
+    flush() {
+      return saveTimer ? saveTimer.flush() : Promise.resolve();
     },
     get pendingRebuild() {
       return pendingRebuild;

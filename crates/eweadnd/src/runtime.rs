@@ -35,6 +35,7 @@ struct AppliedCache {
     table: KeyTable,
     led: LedEffect,
     mode: GameMode,
+    macros: Vec<eweadn_proto::Macro>,
 }
 
 enum ApplyError {
@@ -47,6 +48,7 @@ struct Runtime {
     rx: Receiver<Command>,
     session: Option<Session<Box<dyn HidBackend>>>,
     applied: Option<AppliedCache>,
+    last_applied_had_macros: bool,
     last_info_poll: Instant,
     last_connect_attempt: Option<Instant>,
 }
@@ -58,6 +60,9 @@ pub fn run(daemon: Arc<Daemon>, rx: Receiver<Command>) {
         rx,
         session: None,
         applied: None,
+        // Unknown at startup: firmware may still hold macros from a previous
+        // driver run, so the first apply should clear them when needed.
+        last_applied_had_macros: true,
         last_info_poll: Instant::now(),
         last_connect_attempt: None,
     };
@@ -207,6 +212,43 @@ impl Runtime {
                 return;
             }
         };
+        if (product_id == Some(eweadn_proto::PID_DONGLE_24G) || info.work_mode == 2)
+            && info.product != 5
+        {
+            if info.product == 0 {
+                self.daemon.update_device(|device| {
+                    device.state = DeviceState::Disconnected;
+                    device.detail = "2.4G 接收器已就绪，等待键盘唤醒连接".to_string();
+                    device.info = None;
+                    device.hardware = None;
+                    device.last_error = None;
+                });
+            } else {
+                let message = format!(
+                    "检测到不兼容的 2.4G 键盘型号（product={}，经典 X87 期望 5），已拒绝写入",
+                    info.product
+                );
+                self.daemon.update_device(|device| {
+                    device.state = DeviceState::Error;
+                    device.detail = crate::device::short_detail(message.clone());
+                    device.info = Some(info);
+                    device.hardware = None;
+                    device.last_error = Some(message);
+                });
+            }
+            return;
+        }
+        if !info.firmware_healthy() {
+            let message = "键盘固件状态异常（firmware_status != 0），已拒绝自动写入".to_string();
+            self.daemon.update_device(|device| {
+                device.state = DeviceState::Error;
+                device.detail = message.clone();
+                device.info = Some(info);
+                device.hardware = None;
+                device.last_error = Some(message);
+            });
+            return;
+        }
         let hardware = match crate::device::read_hardware(&mut session) {
             Ok(hardware) => hardware,
             Err(error) => {
@@ -285,6 +327,8 @@ impl Runtime {
     fn drop_session(&mut self) {
         self.session = None;
         self.applied = None;
+        // Keep `last_applied_had_macros`: the firmware macro table survives a
+        // USB reconnect, so the next apply must still know whether to clear it.
     }
 
     fn mark_disconnected(&mut self, detail: impl Into<String>) {
@@ -601,29 +645,75 @@ impl Runtime {
         }
     }
 
+    fn is_wireless_24g(&self) -> bool {
+        self.daemon
+            .cache
+            .read()
+            .expect("cache lock")
+            .device
+            .info
+            .as_ref()
+            .is_some_and(|info| info.work_mode == 2)
+    }
+
     fn set_game_mode(&mut self, mode: GameMode) -> Result<HardwareState, String> {
         mode.validate().map_err(|error| error.to_string())?;
+        let wireless_24g = self.is_wireless_24g();
+        enum SetModeOutcome {
+            Done {
+                hardware: GameMode,
+                reenumerated: bool,
+            },
+            Hid(HidError),
+            Invalid(String),
+        }
         let outcome = {
             let session = match self.session.as_mut() {
                 Some(session) => session,
                 None => return Err("键盘未连接".to_string()),
             };
-            let mut payload = [0u8; 56];
             match session.read_payload(&ops::read_game_mode(), ops::GAME_MODE_SIZE, "GET_GAME_MODE")
             {
-                Ok(base) => payload.copy_from_slice(&base[..56]),
-                Err(error) => {
-                    return Err(error.to_string());
+                Ok(base) => {
+                    let mut payload = [0u8; 56];
+                    payload.copy_from_slice(&base[..56]);
+                    let prev_rate = GameMode::decode(&payload).map(|prev| prev.report_rate).ok();
+                    if wireless_24g && prev_rate.is_some_and(|rate| rate != mode.report_rate) {
+                        SetModeOutcome::Invalid(
+                            "经典 X87 在 2.4G 无线模式下不支持修改回报率，请使用 USB 有线连接"
+                                .to_string(),
+                        )
+                    } else {
+                        mode.write_into(&mut payload);
+                        match GameMode::decode(&payload) {
+                            Ok(decoded) => {
+                                let rate_changed = !wireless_24g
+                                    && prev_rate.is_some_and(|rate| rate != decoded.report_rate);
+                                let frame = ops::write_game_mode(&payload)[0];
+                                match session.write_potentially_reenumerating(
+                                    &frame,
+                                    rate_changed,
+                                    "SET_GAME_MODE",
+                                ) {
+                                    Ok(reenumerated) => SetModeOutcome::Done {
+                                        hardware: decoded,
+                                        reenumerated,
+                                    },
+                                    Err(error) => SetModeOutcome::Hid(error),
+                                }
+                            }
+                            Err(error) => SetModeOutcome::Invalid(error.to_string()),
+                        }
+                    }
                 }
+                Err(error) => SetModeOutcome::Hid(error),
             }
-            mode.write_into(&mut payload);
-            let decoded = GameMode::decode(&payload).map_err(|error| error.to_string())?;
-            session
-                .write_plan(&ops::write_game_mode(&payload), "SET_GAME_MODE")
-                .map(|_| decoded)
         };
         match outcome {
-            Ok(effective) => {
+            SetModeOutcome::Done {
+                hardware: effective,
+                reenumerated,
+            } => {
                 self.applied = None;
                 let mut hardware = self
                     .daemon
@@ -640,9 +730,13 @@ impl Runtime {
                     device.lighting_disabled = false;
                     device.last_seen_at_ms = eweadn_config::now_ms();
                 });
+                if reenumerated {
+                    self.mark_disconnected("回报率已更新，等待键盘 USB 重新枚举");
+                }
                 Ok(hardware)
             }
-            Err(error) => {
+            SetModeOutcome::Invalid(message) => Err(message),
+            SetModeOutcome::Hid(error) => {
                 let message = error.to_string();
                 self.handle_device_error(error, "设置性能参数");
                 Err(message)
@@ -674,6 +768,7 @@ impl Runtime {
         })();
         self.session = Some(session);
         self.applied = None;
+        self.last_applied_had_macros = false;
         self.daemon.update_device(|device| {
             device.lighting_disabled = false;
         });
@@ -849,6 +944,7 @@ impl Runtime {
                 && cache.table == table
                 && cache.led == effective_led
                 && cache.mode == profile.performance
+                && cache.macros == profile.macros
         });
         if skip {
             let duration = started.elapsed().as_millis() as u64;
@@ -865,6 +961,12 @@ impl Runtime {
             return Ok(duration);
         }
 
+        let wireless_24g = self.is_wireless_24g();
+        let prev_had_macros = self.last_applied_had_macros
+            || self
+                .applied
+                .as_ref()
+                .is_some_and(|cache| !cache.macros.is_empty());
         let Some(mut session) = self.session.take() else {
             self.daemon.update_apply(|apply| {
                 apply.state = ApplyPhase::Error;
@@ -872,17 +974,18 @@ impl Runtime {
             });
             return Err("键盘未连接".to_string());
         };
-        let outcome =
-            self.apply_with_session(&mut session, profile, &table, &effective_led, started);
+        let outcome = self.apply_with_session(
+            &mut session,
+            profile,
+            &table,
+            &effective_led,
+            prev_had_macros,
+            wireless_24g,
+            started,
+        );
         match outcome {
-            Ok(duration) => {
-                self.session = Some(session);
-                self.applied = Some(AppliedCache {
-                    profile_id: profile.id.clone(),
-                    table,
-                    led: effective_led.clone(),
-                    mode: profile.performance.clone(),
-                });
+            Ok((duration, reenumerated)) => {
+                self.last_applied_had_macros = !profile.macros.is_empty();
                 self.record_applied(&profile.id, duration);
                 self.daemon.update_apply(|apply| {
                     apply.state = ApplyPhase::Success;
@@ -892,6 +995,18 @@ impl Runtime {
                     apply.last_duration_ms = duration;
                     apply.error = None;
                 });
+                if reenumerated {
+                    self.mark_disconnected("回报率已更新，等待键盘 USB 重新枚举");
+                } else {
+                    self.session = Some(session);
+                    self.applied = Some(AppliedCache {
+                        profile_id: profile.id.clone(),
+                        table,
+                        led: effective_led.clone(),
+                        mode: profile.performance.clone(),
+                        macros: profile.macros.clone(),
+                    });
+                }
                 Ok(duration)
             }
             Err(ApplyError::Hid(error)) => {
@@ -922,14 +1037,17 @@ impl Runtime {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_with_session(
         &mut self,
         session: &mut Session<Box<dyn HidBackend>>,
         profile: &Profile,
         table: &KeyTable,
         led: &LedEffect,
+        prev_had_macros: bool,
+        wireless_24g: bool,
         started: Instant,
-    ) -> Result<u64, ApplyError> {
+    ) -> Result<(u64, bool), ApplyError> {
         let budget_check = |started: Instant| -> Result<(), ApplyError> {
             if started.elapsed() > APPLY_BUDGET {
                 Err(ApplyError::Config(format!(
@@ -946,37 +1064,47 @@ impl Runtime {
         session
             .write_plan(&ops::write_key_table(table), "SET_KEY")
             .map_err(ApplyError::Hid)?;
-        self.set_apply_progress(ApplyPhase::Applying, "performance", 0.6);
-        budget_check(started)?;
 
-        let mut mode_payload = [0u8; 56];
-        let base = session
-            .read_payload(&ops::read_game_mode(), ops::GAME_MODE_SIZE, "GET_GAME_MODE")
-            .map_err(ApplyError::Hid)?;
-        mode_payload.copy_from_slice(&base[..56]);
-        profile.performance.write_into(&mut mode_payload);
-        let effective_mode = GameMode::decode(&mode_payload)
-            .map_err(|error| ApplyError::Config(error.to_string()))?;
-        session
-            .write_plan(&ops::write_game_mode(&mode_payload), "SET_GAME_MODE")
-            .map_err(ApplyError::Hid)?;
-        self.set_apply_progress(ApplyPhase::Applying, "led", 0.78);
-        budget_check(started)?;
-
-        session
-            .write_plan(&ops::write_led_effect(led), "SET_LED_EFFECT")
-            .map_err(ApplyError::Hid)?;
-        self.set_apply_progress(ApplyPhase::Applying, "led", 0.88);
-
-        if !profile.macros.is_empty() {
+        if !profile.macros.is_empty() || prev_had_macros {
             budget_check(started)?;
-            self.set_apply_progress(ApplyPhase::Applying, "macros", 0.9);
+            self.set_apply_progress(ApplyPhase::Applying, "macros", 0.55);
             let frames = eweadn_proto::macros::build_set_macro_frames(&profile.macros)
                 .map_err(|error| ApplyError::Config(error.to_string()))?;
             session
                 .write_plan(&frames, "SET_MACRO")
                 .map_err(ApplyError::Hid)?;
         }
+
+        self.set_apply_progress(ApplyPhase::Applying, "led", 0.72);
+        budget_check(started)?;
+        session
+            .write_plan(&ops::write_led_effect(led), "SET_LED_EFFECT")
+            .map_err(ApplyError::Hid)?;
+
+        // Write SET_GAME_MODE last because changing wired report_rate triggers
+        // immediate USB re-enumeration on classic X87 firmware.
+        self.set_apply_progress(ApplyPhase::Applying, "performance", 0.88);
+        budget_check(started)?;
+        let mut mode_payload = [0u8; 56];
+        let base = session
+            .read_payload(&ops::read_game_mode(), ops::GAME_MODE_SIZE, "GET_GAME_MODE")
+            .map_err(ApplyError::Hid)?;
+        mode_payload.copy_from_slice(&base[..56]);
+        let prev_rate = GameMode::decode(&mode_payload)
+            .map(|prev| prev.report_rate)
+            .ok();
+        profile.performance.write_into(&mut mode_payload);
+        if wireless_24g {
+            mode_payload[5] = base[5];
+        }
+        let effective_mode = GameMode::decode(&mode_payload)
+            .map_err(|error| ApplyError::Config(error.to_string()))?;
+        let rate_changed =
+            !wireless_24g && prev_rate.is_some_and(|rate| rate != effective_mode.report_rate);
+        let frame = ops::write_game_mode(&mode_payload)[0];
+        let reenumerated = session
+            .write_potentially_reenumerating(&frame, rate_changed, "SET_GAME_MODE")
+            .map_err(ApplyError::Hid)?;
 
         let hardware = HardwareState {
             led: led.clone(),
@@ -993,9 +1121,10 @@ impl Runtime {
         tracing::info!(
             profile = %profile.name,
             duration_ms = duration,
+            reenumerated,
             "配置方案已写入键盘"
         );
-        Ok(duration)
+        Ok((duration, reenumerated))
     }
 
     fn record_applied(&mut self, profile_id: &str, duration_ms: u64) {
@@ -1117,6 +1246,10 @@ impl Runtime {
     }
 
     fn update_profile(&mut self, id: &str, patch: ProfilePatch) -> Result<Profile, String> {
+        let hardware_changed = patch.keys.is_some()
+            || patch.led.is_some()
+            || patch.performance.is_some()
+            || patch.macros.is_some();
         let mut config = self.daemon.config.write().expect("config lock poisoned");
         let updated = {
             let profile = config
@@ -1132,6 +1265,22 @@ impl Runtime {
             .save()
             .map_err(|error| format!("保存配置失败: {error}"))?;
         drop(config);
+        if hardware_changed {
+            if self
+                .applied
+                .as_ref()
+                .is_some_and(|cache| cache.profile_id == id)
+            {
+                self.applied = None;
+            }
+            self.daemon.update_apply(|apply| {
+                if apply.profile_id.as_deref() == Some(id) && apply.state == ApplyPhase::Success {
+                    apply.state = ApplyPhase::Idle;
+                    apply.step = None;
+                    apply.progress = 0.0;
+                }
+            });
+        }
         self.daemon.broadcast_config();
         Ok(updated)
     }

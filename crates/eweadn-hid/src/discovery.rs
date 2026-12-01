@@ -68,6 +68,8 @@ pub struct DiscoveredDevice {
     pub usage: u16,
     /// Whether the interface uses numbered reports.
     pub uses_report_ids: bool,
+    /// Report ID byte prepended on hidraw writes (`0` for unnumbered reports).
+    pub report_id: u8,
     /// Wired / 2.4G.
     pub transport: TransportKind,
     /// Whether the `/dev` node currently exists.
@@ -89,6 +91,65 @@ impl DiscoveredDevice {
 /// Discover devices under the default sysfs and devtmpfs roots.
 pub fn discover() -> Vec<DiscoveredDevice> {
     discover_in(Path::new(SYSFS_HIDRAW), Path::new(DEV_ROOT))
+}
+
+/// Filter out sibling Huafenda keyboards that share `0c45:8006` or `0c45:fefe`.
+pub fn is_supported_hid_name(transport: TransportKind, hid_name: &str) -> bool {
+    let upper = hid_name.trim().to_ascii_uppercase();
+    const REJECTED: [&str; 10] = [
+        "SMART875", "X75", "M98", "X87 V2", "X87V2", "X87S", "X87-S", "X87 HE", "X87HE", "NEON",
+    ];
+    if REJECTED.iter().any(|token| upper.contains(token)) {
+        return false;
+    }
+    match transport {
+        TransportKind::Wired => upper.is_empty() || upper == "X87" || upper.ends_with(" X87"),
+        TransportKind::Usb24G => true,
+        TransportKind::Unknown => false,
+    }
+}
+
+/// Read-only check for a wired X87 running legacy firmware (no `0xFF68:0x61` interface).
+pub fn has_legacy_wired_x87() -> bool {
+    has_legacy_wired_x87_in(Path::new(SYSFS_HIDRAW))
+}
+
+/// Variant of [`has_legacy_wired_x87`] for explicit sysfs roots (tests).
+pub fn has_legacy_wired_x87_in(sysfs_root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(sysfs_root) else {
+        return false;
+    };
+    let mut saw_wired_x87 = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("hidraw") {
+            continue;
+        }
+        let device_dir = entry.path().join("device");
+        let Ok(uevent) = std::fs::read_to_string(device_dir.join("uevent")) else {
+            continue;
+        };
+        let fields = parse_uevent(&uevent);
+        let Some((vendor_id, product_id)) = fields.get("HID_ID").and_then(|v| parse_hid_id(v))
+        else {
+            continue;
+        };
+        if vendor_id != VENDOR_ID || product_id != PID_WIRED {
+            continue;
+        }
+        let hid_name = fields.get("HID_NAME").map(String::as_str).unwrap_or("");
+        if hid_name.trim().is_empty() || !is_supported_hid_name(TransportKind::Wired, hid_name) {
+            continue;
+        }
+        saw_wired_x87 = true;
+        if let Ok(descriptor) = std::fs::read(device_dir.join("report_descriptor")) {
+            let parsed = parse_descriptor(&descriptor);
+            if parsed.usage_page == VENDOR_USAGE_PAGE && parsed.usage == VENDOR_USAGE {
+                return false;
+            }
+        }
+    }
+    saw_wired_x87
 }
 
 /// Discover devices under explicit roots (used by tests).
@@ -130,14 +191,16 @@ pub fn discover_in(sysfs_root: &Path, dev_root: &Path) -> Vec<DiscoveredDevice> 
             PID_DONGLE_24G => TransportKind::Usb24G,
             _ => continue,
         };
+        let hid_name = fields.get("HID_NAME").cloned().unwrap_or_default();
+        if !is_supported_hid_name(transport, &hid_name) {
+            tracing::debug!(hidraw = %name, hid_name = %hid_name, "ignoring sibling Huafenda device");
+            continue;
+        }
         let parsed = parse_descriptor(&descriptor);
         let hid_phys = fields.get("HID_PHYS").cloned().unwrap_or_default();
         let vendor_interface =
             parsed.usage_page == VENDOR_USAGE_PAGE && parsed.usage == VENDOR_USAGE;
-        // Fall back to the interface number from HID_PHYS (input2 = interface 2)
-        // when the descriptor cannot be parsed reliably.
-        let interface_fallback = hid_phys.ends_with("/input2");
-        if !vendor_interface && !interface_fallback {
+        if !vendor_interface {
             continue;
         }
         let devnode = dev_root.join(&name);
@@ -153,24 +216,23 @@ pub fn discover_in(sysfs_root: &Path, dev_root: &Path) -> Vec<DiscoveredDevice> 
             sysfs_path: entry.path(),
             vendor_id,
             product_id,
-            hid_name: fields.get("HID_NAME").cloned().unwrap_or_default(),
+            hid_name,
             hid_phys,
             usage_page: parsed.usage_page,
             usage: parsed.usage,
             uses_report_ids: parsed.uses_report_ids,
+            report_id: if parsed.uses_report_ids {
+                parsed.report_id
+            } else {
+                0
+            },
             transport,
             node_present: devnode.exists(),
         });
     }
 
-    // Prefer the strict usage-page match, then wired devices, then name order.
-    candidates.sort_by_key(|device| {
-        (
-            !(device.usage_page == VENDOR_USAGE_PAGE && device.usage == VENDOR_USAGE),
-            !device.is_wired(),
-            device.hidraw_name.clone(),
-        )
-    });
+    // Prefer wired connections over 2.4G dongles, then name order.
+    candidates.sort_by_key(|device| (!device.is_wired(), device.hidraw_name.clone()));
     candidates
 }
 
@@ -184,6 +246,7 @@ struct DescriptorInfo {
     usage_page: u16,
     usage: u16,
     uses_report_ids: bool,
+    report_id: u8,
 }
 
 /// Parse the top-level usage page, usage and report-id usage of a HID descriptor.
@@ -233,7 +296,12 @@ fn parse_descriptor(descriptor: &[u8]) -> DescriptorInfo {
                 info.usage = value as u16;
                 found_usage = true;
             }
-            (1, 8) => info.uses_report_ids = true,
+            (1, 8) => {
+                info.uses_report_ids = true;
+                if info.report_id == 0 {
+                    info.report_id = value as u8;
+                }
+            }
             _ => {}
         }
         index = end;
@@ -376,19 +444,38 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].transport, TransportKind::Usb24G);
         assert!(devices[0].uses_report_ids);
+        assert_eq!(devices[0].report_id, 5);
     }
 
     #[test]
-    fn falls_back_to_input2_interface() {
-        let tree = TempTree::new("fallback");
+    fn rejects_non_vendor_input2_and_sibling_boards() {
+        let tree = TempTree::new("reject");
         tree.add(
             "hidraw4",
             &uevent(PID_WIRED, "usb-0000:18:00.0-4/input2"),
             &keyboard_descriptor(),
         );
+        tree.add(
+            "hidraw6",
+            &format!(
+                "HID_ID=0003:{:08X}:{:08X}\nHID_NAME=SONIX SMART875\nHID_PHYS=usb-0000:18:00.0-6/input2\n",
+                u32::from(VENDOR_ID),
+                u32::from(PID_WIRED)
+            ),
+            &vendor_descriptor(false),
+        );
+        tree.add(
+            "hidraw7",
+            &format!(
+                "HID_ID=0003:{:08X}:{:08X}\nHID_NAME=MUSE-M98\nHID_PHYS=usb-0000:18:00.0-7/input2\n",
+                u32::from(VENDOR_ID),
+                u32::from(PID_DONGLE_24G)
+            ),
+            &vendor_descriptor(true),
+        );
         let devices = discover_in(&tree.root.join("sys"), &tree.root.join("dev"));
-        assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].hidraw_name, "hidraw4");
+        assert!(devices.is_empty());
+        assert!(has_legacy_wired_x87_in(&tree.root.join("sys")));
     }
 
     #[test]

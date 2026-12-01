@@ -17,10 +17,9 @@ SUBSYSTEM!="hidraw", GOTO="eweadn_end"
 ENV{HID_ID}=="0003:00000C45:00008006", MODE="0660", GROUP="eweadn", TAG+="uaccess"
 ENV{HID_ID}=="0003:00000C45:0000FEFE", MODE="0660", GROUP="eweadn", TAG+="uaccess"
 
-# Stable symlink for the wired vendor configuration interface (USB interface #2,
-# HID_PHYS ends with "/input2").  2.4G receivers may expose a different
-# interface layout; the driver discovers the vendor interface via sysfs usage
-# page 0xff68:0x61 and falls back to /dev/hidrawN, so no link is required there.
-ENV{HID_ID}=="0003:00000C45:00008006", ENV{HID_PHYS}=="*/input2", SYMLINK+="eweadn-hidraw"
+# Stable symlink for the classic wired X87 vendor configuration interface
+# (USB interface #2, HID_PHYS ends with "/input2").  Exclude sibling boards
+# sharing 0c45:8006 (SMART875 / X75 / M98).
+ENV{HID_ID}=="0003:00000C45:00008006", ENV{HID_NAME}=="*X87", ENV{HID_PHYS}=="*/input2", SYMLINK+="eweadn-hidraw"
 
 LABEL="eweadn_end"

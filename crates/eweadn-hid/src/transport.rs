@@ -90,11 +90,11 @@ impl HidBackend for Box<dyn HidBackend> {
     }
 }
 
-/// Build the bytes written to a hidraw node: a leading report id `0x00` for
-/// unnumbered reports.
-pub fn wire_bytes(frame: &Frame) -> Vec<u8> {
+/// Build the bytes written to a hidraw node: a leading report id byte
+/// (`0x00` for unnumbered reports, or the numbered report id).
+pub fn wire_bytes(frame: &Frame, report_id: u8) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(frame.len() + 1);
-    bytes.push(0x00);
+    bytes.push(report_id);
     bytes.extend_from_slice(frame);
     bytes
 }
@@ -122,12 +122,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wire_bytes_prefix_report_id_zero() {
+    fn wire_bytes_prefix_report_id() {
         let frame = [0xAAu8; 64];
-        let bytes = wire_bytes(&frame);
+        let bytes = wire_bytes(&frame, 0);
         assert_eq!(bytes.len(), 65);
         assert_eq!(bytes[0], 0);
         assert_eq!(&bytes[1..], &frame);
+
+        let numbered = wire_bytes(&frame, 5);
+        assert_eq!(numbered.len(), 65);
+        assert_eq!(numbered[0], 5);
+        assert_eq!(&numbered[1..], &frame);
     }
 
     #[test]

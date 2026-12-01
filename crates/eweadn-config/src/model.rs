@@ -224,8 +224,22 @@ impl Profile {
     /// Built-in "CS 模式": A/D SOCD pair, red breathing lighting.
     pub fn cs_mode() -> Profile {
         let mut profile = Profile::new("CS模式", "A / D 冲突消除（中立），红色呼吸灯", "#FF5C7A");
-        profile.keys.insert(49, Action::Socd { mode: 4 });
-        profile.keys.insert(51, Action::Socd { mode: 4 });
+        profile.keys.insert(
+            49,
+            Action::Socd {
+                mode: 4,
+                peer: Some(51),
+                first: Some(49),
+            },
+        );
+        profile.keys.insert(
+            51,
+            Action::Socd {
+                mode: 4,
+                peer: Some(49),
+                first: Some(49),
+            },
+        );
         profile.led = LedEffect {
             mode: 0x07,
             rgb: Rgb::new(255, 60, 90),
@@ -298,6 +312,17 @@ impl Profile {
                     "槽位 {slot} 不允许改键（物理键 {}）",
                     keymap.slot_label(*slot)
                 )));
+            }
+            if let Action::Socd {
+                peer: Some(peer), ..
+            } = action
+            {
+                if peer == slot {
+                    return Err(ConfigError::Invalid(format!(
+                        "槽位 {slot}（{}）的 SOCD 不能与自身配对",
+                        keymap.slot_label(*slot)
+                    )));
+                }
             }
             action.validate().map_err(|error| {
                 ConfigError::Invalid(format!(
@@ -594,6 +619,14 @@ pub fn validate_action(slot: u8, action: &Action) -> Result<(), ConfigError> {
             "槽位 {slot}（{}）不允许改键",
             keymap.slot_label(slot)
         )));
+    }
+    if let Action::Socd {
+        peer: Some(peer), ..
+    } = action
+    {
+        if *peer == slot {
+            return Err(ConfigError::Invalid("SOCD 不能与自身配对".to_string()));
+        }
     }
     action
         .validate()

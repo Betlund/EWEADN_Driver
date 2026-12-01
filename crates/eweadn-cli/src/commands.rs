@@ -828,11 +828,7 @@ fn keys(context: &Context, command: KeysCommand) -> Result<(), CliError> {
                 .validate()
                 .map_err(|error| CliError::other(format!("动作无效: {error}")))?;
             let mut keys = profile["keys"].as_object().cloned().unwrap_or_default();
-            keys.insert(
-                slot.to_string(),
-                serde_json::to_value(&action)
-                    .map_err(|error| CliError::other(error.to_string()))?,
-            );
+            let written_action = update_keys_with_action(&mut keys, slot, action)?;
             let updated =
                 context.call("profile_update", json!({"id": id, "patch": {"keys": keys}}))?;
             let mut applied = false;
@@ -849,7 +845,7 @@ fn keys(context: &Context, command: KeysCommand) -> Result<(), CliError> {
             context.output.success(&format!(
                 "{} → {}（{}）{}",
                 names::slot_label(slot),
-                names::describe_action(&action),
+                names::describe_action(&written_action),
                 text(&profile["name"], "?"),
                 if applied {
                     format!("，已写入键盘 {duration} ms")
@@ -868,7 +864,7 @@ fn keys(context: &Context, command: KeysCommand) -> Result<(), CliError> {
                 keys.clear();
             } else if let Some(key) = key {
                 let slot = names::key_slot(&key).map_err(CliError::other)?;
-                keys.remove(&slot.to_string());
+                remove_key_and_unlink_socd(&mut keys, slot);
             } else {
                 return Err(CliError::other("请提供 --key <按键> 或 --all"));
             }
@@ -886,6 +882,115 @@ fn keys(context: &Context, command: KeysCommand) -> Result<(), CliError> {
             }
             Ok(())
         }
+    }
+}
+
+fn unlink_socd_peer(keys: &mut serde_json::Map<String, Value>, target_slot: u8) {
+    let key = target_slot.to_string();
+    let Some(old_val) = keys.get(&key).cloned() else {
+        return;
+    };
+    let Ok(Action::Socd {
+        peer: Some(peer_slot),
+        ..
+    }) = serde_json::from_value::<Action>(old_val)
+    else {
+        return;
+    };
+    let peer_key = peer_slot.to_string();
+    let Some(peer_val) = keys.get(&peer_key).cloned() else {
+        return;
+    };
+    if let Ok(Action::Socd {
+        mode,
+        peer: Some(back),
+        ..
+    }) = serde_json::from_value::<Action>(peer_val)
+    {
+        if back == target_slot {
+            if let Ok(val) = serde_json::to_value(Action::Socd {
+                mode,
+                peer: None,
+                first: None,
+            }) {
+                keys.insert(peer_key, val);
+            }
+        }
+    }
+}
+
+fn remove_key_and_unlink_socd(keys: &mut serde_json::Map<String, Value>, slot: u8) {
+    unlink_socd_peer(keys, slot);
+    keys.remove(&slot.to_string());
+}
+
+fn update_keys_with_action(
+    keys: &mut serde_json::Map<String, Value>,
+    slot: u8,
+    action: Action,
+) -> Result<Action, CliError> {
+    let to_val =
+        |a: &Action| serde_json::to_value(a).map_err(|error| CliError::other(error.to_string()));
+    let Action::Socd { mode, peer, .. } = action else {
+        unlink_socd_peer(keys, slot);
+        keys.insert(slot.to_string(), to_val(&action)?);
+        return Ok(action);
+    };
+    let target_peer = match peer {
+        Some(p) if p == slot => return Err(CliError::other("SOCD 不能与自身配对")),
+        Some(p) => Some(p),
+        None => {
+            let existing_peer = keys
+                .get(&slot.to_string())
+                .and_then(|v| serde_json::from_value::<Action>(v.clone()).ok())
+                .and_then(|a| match a {
+                    Action::Socd { peer: Some(p), .. } if p != slot => Some(p),
+                    _ => None,
+                });
+            existing_peer.or_else(|| {
+                keys.iter().find_map(|(k, v)| {
+                    let s = k.parse::<u8>().ok()?;
+                    if s == slot {
+                        return None;
+                    }
+                    match serde_json::from_value::<Action>(v.clone()).ok()? {
+                        Action::Socd {
+                            mode: m,
+                            peer: None,
+                            ..
+                        } if m == mode => Some(s),
+                        _ => None,
+                    }
+                })
+            })
+        }
+    };
+    if let Some(peer_slot) = target_peer {
+        unlink_socd_peer(keys, slot);
+        unlink_socd_peer(keys, peer_slot);
+        let first_slot = Some(slot);
+        let a = Action::Socd {
+            mode,
+            peer: Some(peer_slot),
+            first: first_slot,
+        };
+        let b = Action::Socd {
+            mode,
+            peer: Some(slot),
+            first: first_slot,
+        };
+        keys.insert(slot.to_string(), to_val(&a)?);
+        keys.insert(peer_slot.to_string(), to_val(&b)?);
+        Ok(a)
+    } else {
+        unlink_socd_peer(keys, slot);
+        let a = Action::Socd {
+            mode,
+            peer: None,
+            first: None,
+        };
+        keys.insert(slot.to_string(), to_val(&a)?);
+        Ok(a)
     }
 }
 
@@ -971,6 +1076,7 @@ fn led(context: &Context, command: LedCommand) -> Result<(), CliError> {
             speed,
             color_mode,
             backward,
+            forward,
             save,
         } => {
             let current = context.call("device_state", Value::Null)?;
@@ -1000,6 +1106,8 @@ fn led(context: &Context, command: LedCommand) -> Result<(), CliError> {
             }
             if backward {
                 effect.backward = true;
+            } else if forward {
+                effect.backward = false;
             }
             effect
                 .validate()
@@ -1667,12 +1775,24 @@ fn doctor(context: &Context) -> Result<(), CliError> {
 
     let devices = eweadn_hid::discover();
     if devices.is_empty() {
-        checks.push(DoctorCheck::new(
-            "设备发现",
-            CheckState::Fail,
-            "没有找到 0c45:8006 / 0c45:fefe 的厂商接口".to_string(),
-            Some("确认键盘已插好；2.4G 模式请检查接收器".to_string()),
-        ));
+        if eweadn_hid::discovery::has_legacy_wired_x87() {
+            checks.push(DoctorCheck::new(
+                "设备发现",
+                CheckState::Fail,
+                "检测到有线 X87，但缺少 0xFF68:0x61 厂商接口（固件版本过旧）".to_string(),
+                Some(
+                    "旧版有线固件不提供 0xFF68:0x61 通道，无法安全改键；请先在官方工具中升级到 1.23 及以上固件"
+                        .to_string(),
+                ),
+            ));
+        } else {
+            checks.push(DoctorCheck::new(
+                "设备发现",
+                CheckState::Fail,
+                "没有找到 0c45:8006 / 0c45:fefe 的厂商接口".to_string(),
+                Some("确认键盘已插好；2.4G 模式请检查接收器".to_string()),
+            ));
+        }
     } else {
         for device in &devices {
             checks.push(DoctorCheck::new(
@@ -1740,24 +1860,30 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         } else {
             format!("未安装（{UDEV_RULE_PATH} 不存在）")
         },
-        Some("运行 sudo ./install.sh --udev 安装规则并把用户加入 eweadn 组".to_string()),
+        Some("运行 sudo ./install.sh --system 安装规则并把用户加入 eweadn 组".to_string()),
     ));
 
     let group = eweadn_group_status();
-    checks.push(DoctorCheck::new(
-        "用户组",
-        if group {
-            CheckState::Ok
-        } else {
-            CheckState::Warn
-        },
-        if group {
-            "当前用户属于 eweadn 组".to_string()
-        } else {
-            "当前用户不在 eweadn 组（重新登录后生效）".to_string()
-        },
-        Some("将用户加入 eweadn 组后重新登录".to_string()),
-    ));
+    checks.push(match group {
+        GroupStatus::Active => DoctorCheck::new(
+            "用户组",
+            CheckState::Ok,
+            "当前登录会话已具备 eweadn 组权限".to_string(),
+            None,
+        ),
+        GroupStatus::PendingRelogin => DoctorCheck::new(
+            "用户组",
+            CheckState::Warn,
+            "已加入 eweadn 组，但当前登录会话尚未生效（请注销并重新登录）".to_string(),
+            Some("注销桌面并重新登录后，当前会话才会继承 eweadn 组权限".to_string()),
+        ),
+        GroupStatus::Missing => DoctorCheck::new(
+            "用户组",
+            CheckState::Warn,
+            "当前用户不在 eweadn 组".to_string(),
+            Some("运行 sudo ./install.sh --system 加入 eweadn 组，并注销重新登录".to_string()),
+        ),
+    });
 
     let config_path = hello
         .as_ref()
@@ -1812,7 +1938,7 @@ fn doctor(context: &Context) -> Result<(), CliError> {
         } else {
             "未安装".to_string()
         },
-        Some("运行 sudo ./install.sh 安装自启动服务".to_string()),
+        Some("./install.sh（勿使用 sudo）可安装 systemd 用户自启动服务".to_string()),
     ));
     let enabled = systemd_enabled();
     checks.push(DoctorCheck::new(
@@ -2317,28 +2443,44 @@ fn udev_rule_installed() -> bool {
     Path::new(UDEV_RULE_PATH).exists()
 }
 
-fn eweadn_group_status() -> bool {
-    let mut groups = vec![0 as libc::gid_t; 64];
-    let mut count = groups.len() as libc::c_int;
-    let result = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
-    if result >= 0 {
-        count = result;
-        if let Some(target) = group_id_named("eweadn") {
-            if groups[..count as usize].contains(&target) {
-                return true;
-            }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GroupStatus {
+    Active,
+    PendingRelogin,
+    Missing,
+}
+
+fn eweadn_group_status() -> GroupStatus {
+    let Some(target) = group_id_named("eweadn") else {
+        return GroupStatus::Missing;
+    };
+    if unsafe { libc::getegid() } == target {
+        return GroupStatus::Active;
+    }
+    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+    if count > 0 {
+        let mut groups = vec![0 as libc::gid_t; count as usize];
+        let got = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
+        if got > 0 && groups[..got as usize].contains(&target) {
+            return GroupStatus::Active;
         }
     }
     if let Ok(contents) = std::fs::read_to_string("/etc/group") {
         if let Some(line) = contents.lines().find(|line| line.starts_with("eweadn:")) {
-            let user = std::env::var("USER").unwrap_or_default();
-            return line
-                .rsplit_once(':')
-                .map(|(_, members)| members.split(',').any(|member| member == user))
-                .unwrap_or(false);
+            let user = std::env::var("USER")
+                .or_else(|_| std::env::var("LOGNAME"))
+                .unwrap_or_default();
+            if !user.is_empty()
+                && line
+                    .rsplit_once(':')
+                    .map(|(_, members)| members.split(',').any(|member| member == user))
+                    .unwrap_or(false)
+            {
+                return GroupStatus::PendingRelogin;
+            }
         }
     }
-    false
+    GroupStatus::Missing
 }
 
 fn group_id_named(name: &str) -> Option<libc::gid_t> {
@@ -2360,12 +2502,26 @@ fn systemd_unit_installed() -> bool {
     systemd_unit_path().exists()
 }
 
+fn ensure_systemd_daemon_dirs() {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700);
+    let _ = builder.create(eweadn_config::paths::config_dir());
+    let _ = builder.create(eweadn_config::paths::state_dir());
+}
+
 fn run_systemctl(args: &[&str]) -> Result<(), CliError> {
     if !systemd_unit_installed() {
         return Err(CliError::other(format!(
             "systemd 用户服务未安装（{}）。请先运行 install.sh",
             systemd_unit_path().display()
         )));
+    }
+    if args
+        .iter()
+        .any(|arg| matches!(*arg, "start" | "restart" | "enable"))
+    {
+        ensure_systemd_daemon_dirs();
     }
     let output = ProcessCommand::new("systemctl")
         .arg("--user")

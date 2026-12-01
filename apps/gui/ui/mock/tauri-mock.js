@@ -20,7 +20,7 @@ const previewDisconnected = params.get("disconnected") === "1";
 const previewDaemonOff = params.get("daemon") === "off";
 const previewUpdate = params.get("update") === "available";
 const previewLightingOff = params.get("lighting") === "off";
-const APP_VERSION = "0.2.1";
+const APP_VERSION = "0.2.2";
 
 // ---------------------------------------------------------------------------
 // seed state
@@ -95,8 +95,8 @@ const profiles = [
     created_at_ms: T - 18 * hour,
     updated_at_ms: T - 3 * hour,
     keys: {
-      49: { type: "socd", mode: 3 },
-      51: { type: "socd", mode: 3 },
+      49: { type: "socd", mode: 3, peer: 51, first: 49 },
+      51: { type: "socd", mode: 3, peer: 49, first: 49 },
       99: { type: "func", value: 94 },
       100: { type: "func", value: 22 },
     },
@@ -326,7 +326,7 @@ function deviceObj() {
       vendor_id: 3141,
       product_id: 32774,
       model: "EWEADN X87",
-      firmware_version: "1.08",
+      firmware_version: "1.23",
       manufacturer: 0,
       product: 5,
       work_mode: 0,
@@ -528,6 +528,11 @@ const commands = {
     if (merged.keys !== undefined) profile.keys = clone(merged.keys);
     if (merged.led !== undefined) profile.led = clone(merged.led);
     if (merged.performance !== undefined) profile.performance = clone(merged.performance);
+    const hardwareChanged =
+      merged.keys !== undefined || merged.led !== undefined || merged.performance !== undefined || merged.macros !== undefined;
+    if (hardwareChanged && state.apply.profile_id === id && state.apply.state === "success") {
+      state.apply = { ...state.apply, state: "idle", step: null, progress: 0 };
+    }
     profile.updated_at_ms = now();
     emitSnapshot();
     return clone(profile);

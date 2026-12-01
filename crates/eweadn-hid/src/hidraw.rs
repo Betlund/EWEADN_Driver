@@ -22,12 +22,17 @@ pub struct HidrawDevice {
     node: PathBuf,
     file: File,
     uses_report_ids: bool,
+    report_id: u8,
     label: String,
 }
 
 impl HidrawDevice {
     /// Open a hidraw node read-write and take an exclusive advisory lock.
-    pub fn open(node: &Path, uses_report_ids: bool) -> Result<HidrawDevice, HidError> {
+    pub fn open(
+        node: &Path,
+        uses_report_ids: bool,
+        report_id: u8,
+    ) -> Result<HidrawDevice, HidError> {
         if !node.exists() {
             return Err(HidError::NodeMissing {
                 path: node.to_path_buf(),
@@ -65,6 +70,7 @@ impl HidrawDevice {
             node: node.to_path_buf(),
             file,
             uses_report_ids,
+            report_id: if uses_report_ids { report_id } else { 0 },
             label,
         })
     }
@@ -154,7 +160,7 @@ impl HidBackend for HidrawDevice {
     }
 
     fn write_frame(&mut self, frame: &Frame) -> Result<(), HidError> {
-        let bytes = wire_bytes(frame);
+        let bytes = wire_bytes(frame, self.report_id);
         self.write_all(&bytes)
     }
 
@@ -204,5 +210,9 @@ impl HidBackend for HidrawDevice {
 pub fn open_discovered(
     device: &crate::discovery::DiscoveredDevice,
 ) -> Result<HidrawDevice, HidError> {
-    HidrawDevice::open(device.preferred_node(), device.uses_report_ids)
+    HidrawDevice::open(
+        device.preferred_node(),
+        device.uses_report_ids,
+        device.report_id,
+    )
 }

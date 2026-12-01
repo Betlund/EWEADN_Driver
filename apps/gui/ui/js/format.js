@@ -69,11 +69,21 @@ export function normalizeHex(value) {
 
 export function debounce(fn, wait) {
   let timer = null;
+  let lastArgs = [];
+  let inFlight = null;
+  const run = (args) => {
+    const p = Promise.resolve(fn(...args)).finally(() => {
+      if (inFlight === p) inFlight = null;
+    });
+    inFlight = p;
+    return p;
+  };
   const debounced = (...args) => {
+    lastArgs = args;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      fn(...args);
+      run(lastArgs);
     }, wait);
   };
   debounced.cancel = () => {
@@ -84,8 +94,9 @@ export function debounce(fn, wait) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
-      fn(...args);
+      return run(args.length ? args : lastArgs);
     }
+    return inFlight || Promise.resolve();
   };
   return debounced;
 }

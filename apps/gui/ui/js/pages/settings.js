@@ -234,6 +234,9 @@ export function createSettingsPage() {
           await api.settingsUpdate({ http: { enabled: next } });
           await refreshSnapshot();
           rebuild();
+          if (snap()?.daemon?.running && !app.isMock) {
+            toast("info", "HTTP API 配置已保存，重启守护进程后生效");
+          }
         } catch (err) {
           toast("error", errorText(err));
         }
@@ -258,7 +261,11 @@ export function createSettingsPage() {
           await api.settingsUpdate({ http: { port } });
           await refreshSnapshot();
           rebuild();
-          toast("success", `HTTP API 端口已改为 ${port}`);
+          if (snap()?.daemon?.running && !app.isMock) {
+            toast("info", `HTTP API 端口已改为 ${port}，重启守护进程后生效`);
+          } else {
+            toast("success", `HTTP API 端口已改为 ${port}`);
+          }
         } catch (err) {
           toast("error", errorText(err));
         }
@@ -309,7 +316,16 @@ export function createSettingsPage() {
         ),
         serviceRow(
           "HTTP API",
-          daemon.running && httpEnabled && daemon.http ? `监听 ${daemon.http.addr}` : "当前未对外提供 HTTP 接口",
+          (() => {
+            const listening = daemon.running && daemon.http?.enabled && daemon.http?.addr;
+            const pendingRestart =
+              daemon.running &&
+              !app.isMock &&
+              (Boolean(daemon.http?.enabled) !== httpEnabled ||
+                (httpEnabled && daemon.http?.addr && !daemon.http.addr.endsWith(`:${st.http?.port}`)));
+            const base = listening ? `监听 ${daemon.http.addr}` : "当前未对外提供 HTTP 接口";
+            return pendingRestart ? `${base}（已修改，重启守护进程后生效）` : base;
+          })(),
           h("div", { class: "settings-row-control" }, httpToggle, portInput)
         ),
         serviceRow(
@@ -407,7 +423,7 @@ export function createSettingsPage() {
       serviceRow(
         "当前版本",
         "通过 GitHub Releases 更新 eweadn / eweadnd / eweadn-gui，下载后校验 SHA-256。",
-        h("span", { class: "code-inline", text: `v${a.version || "0.2.1"}` }),
+        h("span", { class: "code-inline", text: `v${a.version || "0.2.2"}` }),
         h(
           "button",
           {
@@ -555,7 +571,7 @@ export function createSettingsPage() {
             "div",
             { class: "about-name-block" },
             h("div", { class: "about-name", text: "EWEADN X87 控制中心" }),
-            h("div", { class: "about-version", text: `v${a.version || "0.2.1"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
+            h("div", { class: "about-version", text: `v${a.version || "0.2.2"} · 守护进程 ${a.daemon_version || "—"} · MIT License` })
           ),
           h("span", { class: `chip ${a.mock ? "chip--warning" : "chip--success"}`, style: { marginLeft: "auto" } }, a.mock ? "预览模式 · Mock 后端" : "真实后端已连接")
         ),

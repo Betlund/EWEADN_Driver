@@ -328,6 +328,31 @@ async function main() {
   // --- external lighting override banner ----------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=lighting&lighting=off`);
   await sleep(900);
+  // --- heartbeat sub-modes (mode 0xFE) ------------------------------------
+  await cdp.evaluate(`(() => {
+    const card = [...document.querySelectorAll('.mode-card')]
+      .find((item) => item.getAttribute('aria-label') === '灯效 心动时刻');
+    card?.click();
+    return Boolean(card);
+  })()`);
+  await sleep(500);
+  const heartbeatLabels = await cdp.evaluate(
+    "document.querySelector('.submode-row')?.textContent || ''"
+  );
+  const heartbeatModes = await cdp.evaluate(
+    "document.querySelectorAll('.submode-row .segmented button').length"
+  );
+  const { errors: heartbeatErrors, failed: heartbeatFailed } = cdp.takeErrors();
+  record("interaction:lighting-heartbeat", {
+    heartbeatModes,
+    hasHeart: heartbeatLabels.includes('心形呼吸'),
+    errors: heartbeatErrors,
+    failed: heartbeatFailed,
+  });
+
+  // --- external lighting override banner ----------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=lighting&lighting=off`);
+  await sleep(900);
   const lightingOverrideText = await cdp.evaluate(
     "document.body.innerText.includes('灯效已被外部程序关闭')"
   );
@@ -406,6 +431,50 @@ async function main() {
   await cdp.screenshot("settings-daemon-off-dark");
   const { errors: daemonErrors, failed: daemonFailed } = cdp.takeErrors();
   record("state:daemon-off", { daemonDownText, errors: daemonErrors, failed: daemonFailed });
+
+  // --- SOCD multi-pair editor ---------------------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=keymap`);
+  await sleep(800);
+  await cdp.click('.key[data-slot="49"]');
+  await sleep(500);
+  await cdp.click("#tab-socd");
+  await sleep(500);
+  const socdModes = await cdp.evaluate(
+    "document.querySelectorAll('.key-editor-list button.action-row').length"
+  );
+  const peerOptions = await cdp.evaluate(
+    "document.querySelectorAll('.key-editor-list select option').length"
+  );
+  await cdp.evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.key-editor-list button.action-row')];
+    rows[3]?.click();
+    return true;
+  })()`);
+  await sleep(400);
+  await cdp.evaluate(`(() => {
+    const select = document.querySelector('.key-editor-list select');
+    if (!select) return false;
+    select.value = '51';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(900);
+  const socdPaired = await cdp.evaluate(
+    "document.querySelector('.key-editor-list .action-group-label')?.textContent || ''"
+  );
+  await cdp.screenshot("keymap-socd-paired-dark");
+  const { errors: socdEditorErrors, failed: socdEditorFailed } = cdp.takeErrors();
+  record("interaction:socd-editor", {
+    socdModes,
+    peerOptions,
+    paired: socdPaired.includes('已与「D」配对'),
+    socdPaired,
+    errors: socdEditorErrors,
+    failed: socdEditorFailed,
+  });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(400);
 
   // --- software update card ------------------------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=settings&update=available`);

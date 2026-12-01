@@ -54,6 +54,7 @@ done
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 UNIT_DIR="$CONFIG_HOME/systemd/user"
 UDEV_RULE="/etc/udev/rules.d/99-eweadn.rules"
 
@@ -102,6 +103,9 @@ fi
 # ---------------------------------------------------------------------------
 # User part: binaries, desktop entry, systemd user service.
 # ---------------------------------------------------------------------------
+if [[ $EUID -eq 0 ]]; then
+    die "用户部分请勿使用 sudo 运行（否则会安装到 /root）；安装系统 udev 规则请用: sudo ./install.sh --system"
+fi
 BINARIES=(eweadnd eweadn eweadn-gui)
 if [[ "$PROFILE" == "auto" ]]; then
     if [[ -x "$ROOT/target/release/eweadnd" ]]; then
@@ -153,9 +157,13 @@ fi
 
 if [[ $NO_SERVICE == 0 ]]; then
     log "安装 systemd 用户服务（开机自启动）"
+    # Pre-create writable dirs so ReadWritePaths under ProtectHome=read-only works on first start.
+    run install -dm700 "$CONFIG_HOME/eweadn" "$STATE_HOME/eweadn"
     run mkdir -p "$UNIT_DIR"
     unit_tmp="$(mktemp)"
-    sed "s|@EXECSTART@|$BIN_DIR/eweadnd|g" \
+    sed -e "s|@EXECSTART@|$BIN_DIR/eweadnd|g" \
+        -e "s|@CONFIG_DIR@|$CONFIG_HOME/eweadn|g" \
+        -e "s|@STATE_DIR@|$STATE_HOME/eweadn|g" \
         "$ROOT/packaging/systemd/eweadnd.service.in" > "$unit_tmp"
     run install -Dm644 "$unit_tmp" "$UNIT_DIR/eweadnd.service"
     rm -f "$unit_tmp"
