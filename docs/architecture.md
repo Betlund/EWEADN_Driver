@@ -117,11 +117,11 @@ Disconnected 并在下次连接时重试。整个管线有 12 s 预算，防止 
 
 ## 4. 配置存储
 
-`~/.config/eweadn/config.json`（schema 1）：
+`~/.config/eweadn/config.json`（schema 2；旧 schema 1 自动升级）：
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "active_profile_id": "p_7f3a91c2",
   "profiles": [
     {

@@ -32,7 +32,8 @@
 - **多套按键方案**：键盘固件只能保存一份配置，驱动在本机保存任意多套「方案」
   （键位映射 + 灯效 + 性能设置）。在界面或 CLI 里**选中方案只切换当前编辑对象**，
   点「应用到键盘」才会真正写入固件；守护进程会做内容比对，重复应用同一方案时
-  跳过写入，应用通常 50–300 ms。
+  跳过写入，应用通常 50–300 ms；内置默认 / CS / 守望先锋 / 办公预置，其中
+  守望先锋预置换 `=` ↔ 左 Alt 并禁用 Menu 键。
 - **图形界面**：Tauri 2 + 原生 ES module 前端（无打包步骤、无外部依赖），
   概览 / 配置方案 / 按键映射 / 灯效 / 性能 / 设置六个页面，87 键真实几何键盘、
   22 种灯效动画预览、未应用状态提示、服务状态与诊断入口。
@@ -46,7 +47,7 @@
 - **GitHub Releases 自动更新**：GUI 设置页「软件更新」与 `eweadn update check/install`
   从 GitHub 下载发布包，校验 SHA-256 后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`；
   推送 `v*` 标签由 GitHub Actions 自动构建发布。
-- **可测试性**：内置完整固件模拟器；131 个 Rust 单元测试与 44 项端到端测试全部无需硬件。
+- **可测试性**：内置完整固件模拟器；142 个 Rust 单元测试、49 项端到端测试与 27 项 UI 自动化检查全部无需硬件。
 
 ## 支持设备
 
@@ -146,6 +147,7 @@ eweadn keys set --key A --action socd:4              # A + D 组成 SOCD 配对
 eweadn keys set --key D --action socd:4              # 两个键要选相同模式
 eweadn keys set --key F1 --action consumer:233       # F1 → 音量+
 eweadn keys set --key F2 --action func:11            # F2 → 厂商功能（灯光效果切换）
+eweadn keys set --key Menu --action disabled          # 禁用该键（不输出任何按键）
 eweadn keys reset --key Caps
 eweadn keys reset --all
 

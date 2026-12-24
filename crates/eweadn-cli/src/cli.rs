@@ -230,7 +230,8 @@ pub enum KeysCommand {
         /// Physical key name (A, Esc, LShift, Up, ...).
         #[arg(long)]
         key: String,
-        /// Action spec: keyboard:USAGE, consumer:VALUE, mouse:P1:P2, func:VALUE, socd:MODE[:PEER_KEY].
+        /// Action spec: keyboard:USAGE, consumer:VALUE, mouse:P1:P2, func:VALUE, socd:MODE[:PEER_KEY],
+        /// or disabled/none to suppress the key.
         /// Specify socd:MODE:PEER_KEY (e.g. --key A --action socd:4:D) to pair two keys at once,
         /// or set socd:MODE on two opposite keys sequentially.
         #[arg(long)]

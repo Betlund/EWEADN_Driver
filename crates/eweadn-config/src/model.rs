@@ -8,7 +8,10 @@ use eweadn_proto::{Action, GameMode, KeyTable, LedEffect, Macro, Rgb};
 use serde::{Deserialize, Serialize};
 
 /// Schema version of `config.json`.
-pub const CONFIG_SCHEMA: u32 = 1;
+pub const CONFIG_SCHEMA: u32 = 2;
+
+/// Physical slot of the `Menu` key in the 87-key TKL layout.
+const MENU_SLOT: u8 = 86;
 /// Default loopback HTTP API port.
 pub const DEFAULT_HTTP_PORT: u16 = 8765;
 /// Longest accepted profile name.
@@ -254,13 +257,16 @@ impl Profile {
     pub fn overwatch_mode() -> Profile {
         let mut profile = Profile::new(
             "守望先锋模式",
-            "标准布局；= 与左 Alt 互换，适合守望先锋",
+            "标准布局；= 与左 Alt 互换、Menu 已禁用，适合守望先锋",
             "#FF9F43",
         );
         // Slot 28 is the `=`/`+` key, slot 82 is Left Alt.  Each receives the
         // action of the other key.
         profile.keys.insert(28, Action::Keyboard { usage: 0xE2 });
         profile.keys.insert(82, Action::Keyboard { usage: 0x2E });
+        // The vendor's "禁用按键" action (HID usage 0x6B) suppresses Menu so
+        // accidental presses cannot open context menus or leave a game.
+        profile.keys.insert(MENU_SLOT, Action::disabled());
         profile
     }
 
@@ -511,9 +517,7 @@ impl Config {
     /// descriptions of everything that was fixed.
     pub fn repair(&mut self) -> Vec<String> {
         let mut fixes = Vec::new();
-        if self.schema == 0 {
-            self.schema = CONFIG_SCHEMA;
-        }
+        let previous_schema = self.schema;
         let mut seen = BTreeSet::new();
         self.profiles.retain(|profile| {
             if !seen.insert(profile.id.clone()) {
@@ -561,6 +565,29 @@ impl Config {
                 .unwrap_or(self.profiles.len());
             self.profiles.insert(insert_at, Profile::overwatch_mode());
             fixes.push("已添加内置方案「守望先锋模式」".to_string());
+        }
+
+        // Schema 1 -> 2: the built-in Overwatch preset now disables Menu.
+        // Only touch profiles without an explicit Menu override, and only once
+        // so a user who later resets Menu to its factory action keeps it.
+        if previous_schema < CONFIG_SCHEMA {
+            if let Some(profile) = self
+                .profiles
+                .iter_mut()
+                .find(|profile| profile.name == "守望先锋模式")
+            {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    profile.keys.entry(MENU_SLOT)
+                {
+                    entry.insert(Action::disabled());
+                    profile.touch();
+                    fixes.push("内置方案「守望先锋模式」已禁用 Menu 键".to_string());
+                }
+            }
+            fixes.push(format!(
+                "配置 schema 已从 {previous_schema} 升级到 {CONFIG_SCHEMA}"
+            ));
+            self.schema = CONFIG_SCHEMA;
         }
 
         if self.active_profile().is_none() {
@@ -646,6 +673,7 @@ pub fn lighting_mode_count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eweadn_proto::KeySlot;
 
     #[test]
     fn starter_config_is_valid() {
@@ -666,7 +694,7 @@ mod tests {
         assert_eq!(cs.keys.len(), 2);
         assert_eq!(cs.led.mode, 0x07);
         let overwatch = &config.profiles[2];
-        assert_eq!(overwatch.keys.len(), 2);
+        assert_eq!(overwatch.keys.len(), 3);
         assert_eq!(config.profiles[3].performance.sleep_time_min, 10);
     }
 
@@ -677,11 +705,84 @@ mod tests {
         // `=` (slot 28) now sends Left Alt (0xE2), Left Alt (slot 82) sends `=` (0x2E).
         assert_eq!(table.slot(28).unwrap().param2, 0xE2);
         assert_eq!(table.slot(82).unwrap().param2, 0x2E);
+        // Menu (slot 86) uses the vendor "禁用按键" sentinel.
+        assert_eq!(table.slot(86).unwrap(), KeySlot::new(2, 0, 0x6B, 0));
         // Everything else stays at the factory default.
         assert_eq!(
             table.slot(17).unwrap(),
             eweadn_proto::keymap().key(17).unwrap().default
         );
+    }
+
+    fn legacy_schema_1_overwatch() -> Config {
+        let mut config = Config::starter();
+        config.schema = 1;
+        let overwatch = config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap();
+        overwatch.keys.remove(&MENU_SLOT);
+        overwatch.description = "标准布局；= 与左 Alt 互换，适合守望先锋".to_string();
+        config
+    }
+
+    #[test]
+    fn repair_upgrades_schema_1_overwatch_preset_once() {
+        let mut config = legacy_schema_1_overwatch();
+        let fixes = config.repair();
+        assert_eq!(config.schema, CONFIG_SCHEMA);
+        let overwatch = config
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap();
+        assert_eq!(overwatch.keys.get(&MENU_SLOT), Some(&Action::disabled()));
+        assert!(fixes.iter().any(|fix| fix.contains("Menu")));
+        assert!(fixes.iter().any(|fix| fix.contains("schema")));
+        config.validate().unwrap();
+
+        // A user who later resets Menu after the one-time upgrade keeps it.
+        config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap()
+            .keys
+            .remove(&MENU_SLOT);
+        let fixes = config.repair();
+        assert!(!config
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap()
+            .keys
+            .contains_key(&MENU_SLOT));
+        assert!(fixes.is_empty());
+    }
+
+    #[test]
+    fn repair_keeps_custom_menu_action_during_upgrade() {
+        let mut config = legacy_schema_1_overwatch();
+        config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap()
+            .keys
+            .insert(MENU_SLOT, Action::Keyboard { usage: 0x04 });
+        let fixes = config.repair();
+        let overwatch = config
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "守望先锋模式")
+            .unwrap();
+        assert_eq!(
+            overwatch.keys.get(&MENU_SLOT),
+            Some(&Action::Keyboard { usage: 0x04 })
+        );
+        assert!(!fixes.iter().any(|fix| fix.contains("Menu")));
+        config.validate().unwrap();
     }
 
     #[test]

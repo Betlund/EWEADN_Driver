@@ -221,6 +221,10 @@ pub fn parse_number(text: &str) -> Option<u64> {
 /// * `func:VALUE`
 /// * `socd:MODE` or `socd:MODE:PEER_KEY`
 pub fn action(spec: &str) -> Result<Action, String> {
+    let normalized = spec.trim().to_ascii_lowercase();
+    if matches!(normalized.as_str(), "disabled" | "disable" | "none" | "off") {
+        return Ok(Action::disabled());
+    }
     let (kind, rest) = spec
         .split_once(':')
         .ok_or_else(|| format!("动作格式应为 type:value，收到「{spec}」"))?;
@@ -299,7 +303,7 @@ pub fn action(spec: &str) -> Result<Action, String> {
             })
         }
         other => Err(format!(
-            "未知动作类型「{other}」，可用: keyboard / consumer / mouse / func / socd"
+            "未知动作类型「{other}」，可用: keyboard / consumer / mouse / func / socd / disabled"
         )),
     }
 }
@@ -430,6 +434,9 @@ mod tests {
                 first: None
             }
         );
+        for spec in ["disabled", "disable", "none", "off", "DISABLED"] {
+            assert_eq!(action(spec).unwrap(), Action::disabled());
+        }
         assert!(action("bogus:1").is_err());
     }
 

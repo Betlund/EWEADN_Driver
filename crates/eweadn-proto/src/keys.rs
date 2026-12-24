@@ -23,6 +23,11 @@ use crate::catalog::{catalog, keymap};
 use crate::consts::{PageType, KEY_SLOT_BYTES, KEY_SLOT_COUNT, KEY_TABLE_SIZE};
 use crate::{ProtoError, Result};
 
+/// HID usage the vendor firmware exposes as its "禁用按键" (disable key)
+/// action.  In the generic HID usage table 0x6B is F16, but the X87 has no
+/// F16 key; the vendor UI writes pageType 2 / usage 0x6B to disable a key.
+pub const DISABLED_KEY_USAGE: u8 = 0x6B;
+
 /// One 4-byte firmware key table entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct KeySlot {
@@ -121,6 +126,18 @@ pub enum Action {
 }
 
 impl Action {
+    /// The vendor's "禁用按键" action: the key emits nothing.
+    pub fn disabled() -> Action {
+        Action::Keyboard {
+            usage: DISABLED_KEY_USAGE,
+        }
+    }
+
+    /// Whether this action is the vendor "disable key" sentinel.
+    pub fn is_disabled(&self) -> bool {
+        matches!(self, Action::Keyboard { usage } if *usage == DISABLED_KEY_USAGE)
+    }
+
     /// Encode into the 4-byte firmware representation.
     pub fn to_slot(&self) -> Result<KeySlot> {
         let slot = match *self {
@@ -652,6 +669,19 @@ mod tests {
         assert!(Action::Consumer { value: 0x7777 }.validate().is_err());
         assert!(Action::Func { value: 11 }.validate().is_ok());
         assert!(Action::Func { value: 4000 }.validate().is_err());
+        assert!(Action::disabled().validate().is_ok());
+    }
+
+    #[test]
+    fn disabled_action_uses_vendor_sentinel() {
+        let action = Action::disabled();
+        assert!(action.is_disabled());
+        assert_eq!(
+            action.to_slot().unwrap(),
+            KeySlot::new(2, 0, DISABLED_KEY_USAGE, 0)
+        );
+        assert_eq!(Action::from_slot(action.to_slot().unwrap()), Some(action));
+        assert!(!Action::Keyboard { usage: 0x04 }.is_disabled());
     }
 
     #[test]

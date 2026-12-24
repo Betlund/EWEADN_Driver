@@ -266,6 +266,9 @@ pageType=2 + 默认 HID usage，Fn 键特殊写 `[2,0,0xAF,0]`），叠加方案
 - NumLock `0x53`、小键盘 `0x54..0x63`
 - 修饰键：LCtrl `0xE0`、LShift `0xE1`、LAlt `0xE2`、LWin `0xE3`、
   RCtrl `0xE4`、RShift `0xE5`、RAlt `0xE6`、RWin `0xE7`
+- **禁用按键**：厂商把 `0x6B` 用作「禁用按键」（通用 HID 中为 F16，但 X87
+  没有 F16 键）；固件收到 `[2,0,0x6B,0]` 后该键不输出任何按键。驱动/GUI 在
+  键盘动作中把它标为「禁用按键」，CLI 可用 `--action disabled`（`none`/`off` 同义）。
 
 Consumer（pageType=3）使用 16-bit Consumer usage，例如音量+ `0x00E9`、
 音量- `0x00EA`、静音 `0x00E2`、播放/暂停 `0x00CD`；完整列表见

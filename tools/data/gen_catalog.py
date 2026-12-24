@@ -233,7 +233,10 @@ HID_KEYBOARD: list[tuple[int, str, str, str]] = [
     (0x66, "Power", "system", "电源"),
     (0x67, "Numpad =", "numpad", "小键盘 ="),
     (0x68, "F13", "function", "功能键 F13"), (0x69, "F14", "function", "功能键 F14"),
-    (0x6A, "F15", "function", "功能键 F15"), (0x6B, "F16", "function", "功能键 F16"),
+    # The vendor map repurposes HID usage 0x6B: selecting "⊠ 禁用按键" sends
+    # pageType 2 / usage 0x6B, which the firmware treats as a no-op key.
+    (0x6A, "F15", "function", "功能键 F15"),
+    (0x6B, "禁用按键", "control", "屏蔽该按键，不输出任何按键信号"),
     (0x6C, "F17", "function", "功能键 F17"), (0x6D, "F18", "function", "功能键 F18"),
     (0x6E, "F19", "function", "功能键 F19"), (0x6F, "F20", "function", "功能键 F20"),
     (0x70, "F21", "function", "功能键 F21"), (0x71, "F22", "function", "功能键 F22"),

@@ -218,7 +218,8 @@ cargo build --release
 eweadn doctor
 ```
 
-配置格式向后兼容（`schema: 1`，只增字段）；升级不会清空方案。
+配置格式向后兼容（当前 `schema: 2`，只增字段）；升级不会清空方案，`schema: 1`
+会在首次加载时自动升级并为内置「守望先锋模式」补上禁用的 Menu 键。
 
 升级时 `install.sh` 会重启 systemd 用户服务。如果此时桌面上还有之前由 GUI
 自动拉起的旧 `eweadnd` 进程，新服务会因单实例锁/设备 flock 无法启动，并在日志里
