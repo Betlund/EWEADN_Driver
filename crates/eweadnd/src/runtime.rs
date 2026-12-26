@@ -11,6 +11,7 @@ use eweadn_proto::{ops, GameMode, KeyTable, LedEffect, Response};
 use serde_json::json;
 
 use crate::daemon::{Command, Daemon};
+use crate::menu_filter::MenuFilter;
 use crate::types::{
     ActivationResult, ApplyPhase, CreateProfileInput, DeviceRuntime, DeviceState, HardwareState,
     LightingState, ProfilePatch, SettingsPatch,
@@ -51,10 +52,12 @@ struct Runtime {
     last_applied_had_macros: bool,
     last_info_poll: Instant,
     last_connect_attempt: Option<Instant>,
+    menu_filter: MenuFilter,
 }
 
 /// Entry point for the device loop thread.
 pub fn run(daemon: Arc<Daemon>, rx: Receiver<Command>) {
+    let menu_filter = MenuFilter::new(!daemon.mock);
     let mut runtime = Runtime {
         daemon,
         rx,
@@ -65,6 +68,7 @@ pub fn run(daemon: Arc<Daemon>, rx: Receiver<Command>) {
         last_applied_had_macros: true,
         last_info_poll: Instant::now(),
         last_connect_attempt: None,
+        menu_filter,
     };
     runtime.event_loop();
 }
@@ -298,6 +302,7 @@ impl Runtime {
             .device
             .lighting_disabled;
         if !enabled {
+            self.menu_filter.set_disabled(false);
             if override_off {
                 // External lighting override still applies even when automatic
                 // profile application is disabled.
@@ -327,6 +332,7 @@ impl Runtime {
     fn drop_session(&mut self) {
         self.session = None;
         self.applied = None;
+        self.menu_filter.set_disabled(false);
         // Keep `last_applied_had_macros`: the firmware macro table survives a
         // USB reconnect, so the next apply must still know whether to clear it.
     }
@@ -769,6 +775,7 @@ impl Runtime {
         self.session = Some(session);
         self.applied = None;
         self.last_applied_had_macros = false;
+        self.menu_filter.set_disabled(false);
         self.daemon.update_device(|device| {
             device.lighting_disabled = false;
         });
@@ -957,6 +964,7 @@ impl Runtime {
                 apply.last_duration_ms = duration;
                 apply.error = None;
             });
+            self.menu_filter.set_disabled(profile.disables_menu());
             tracing::info!(profile = %profile.name, "配置方案内容未变化，跳过写入");
             return Ok(duration);
         }
@@ -1006,6 +1014,7 @@ impl Runtime {
                         mode: profile.performance.clone(),
                         macros: profile.macros.clone(),
                     });
+                    self.menu_filter.set_disabled(profile.disables_menu());
                 }
                 Ok(duration)
             }
@@ -1250,6 +1259,10 @@ impl Runtime {
             || patch.led.is_some()
             || patch.performance.is_some()
             || patch.macros.is_some();
+        let was_applied = self
+            .applied
+            .as_ref()
+            .is_some_and(|cache| cache.profile_id == id);
         let mut config = self.daemon.config.write().expect("config lock poisoned");
         let updated = {
             let profile = config
@@ -1266,11 +1279,7 @@ impl Runtime {
             .map_err(|error| format!("保存配置失败: {error}"))?;
         drop(config);
         if hardware_changed {
-            if self
-                .applied
-                .as_ref()
-                .is_some_and(|cache| cache.profile_id == id)
-            {
+            if was_applied {
                 self.applied = None;
             }
             self.daemon.update_apply(|apply| {
@@ -1280,6 +1289,9 @@ impl Runtime {
                     apply.progress = 0.0;
                 }
             });
+            if was_applied {
+                self.menu_filter.set_disabled(updated.disables_menu());
+            }
         }
         self.daemon.broadcast_config();
         Ok(updated)

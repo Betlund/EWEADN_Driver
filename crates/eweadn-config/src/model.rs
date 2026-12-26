@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const CONFIG_SCHEMA: u32 = 2;
 
 /// Physical slot of the `Menu` key in the 87-key TKL layout.
-const MENU_SLOT: u8 = 86;
+pub const MENU_SLOT: u8 = 86;
 /// Default loopback HTTP API port.
 pub const DEFAULT_HTTP_PORT: u16 = 8765;
 /// Longest accepted profile name.
@@ -282,6 +282,15 @@ impl Profile {
             overrides_count: self.keys.len(),
             active,
         }
+    }
+
+    /// Whether this profile asks for the Menu key to be disabled.
+    ///
+    /// The X87 firmware stores slot-86 writes but keeps the physical Menu key
+    /// hard-wired, so the daemon enforces this marker at the Linux input layer
+    /// (see `eweadnd`'s menu filter) instead of relying on the key table.
+    pub fn disables_menu(&self) -> bool {
+        self.keys.get(&MENU_SLOT).is_some_and(Action::is_disabled)
     }
 
     /// Build the full 128-slot firmware table for this profile.
@@ -701,6 +710,8 @@ mod tests {
     #[test]
     fn starter_overwatch_profile_swaps_equals_and_left_alt() {
         let profile = Profile::overwatch_mode();
+        assert!(profile.disables_menu());
+        assert!(!Profile::cs_mode().disables_menu());
         let table = profile.key_table().unwrap();
         // `=` (slot 28) now sends Left Alt (0xE2), Left Alt (slot 82) sends `=` (0x2E).
         assert_eq!(table.slot(28).unwrap().param2, 0xE2);

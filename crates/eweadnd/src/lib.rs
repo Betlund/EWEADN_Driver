@@ -18,6 +18,7 @@ pub mod device;
 pub mod http;
 pub mod instance;
 pub mod ipc;
+mod menu_filter;
 pub mod runtime;
 pub mod sys;
 pub mod types;

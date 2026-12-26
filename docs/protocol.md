@@ -266,9 +266,12 @@ pageType=2 + 默认 HID usage，Fn 键特殊写 `[2,0,0xAF,0]`），叠加方案
 - NumLock `0x53`、小键盘 `0x54..0x63`
 - 修饰键：LCtrl `0xE0`、LShift `0xE1`、LAlt `0xE2`、LWin `0xE3`、
   RCtrl `0xE4`、RShift `0xE5`、RAlt `0xE6`、RWin `0xE7`
-- **禁用按键**：厂商把 `0x6B` 用作「禁用按键」（通用 HID 中为 F16，但 X87
-  没有 F16 键）；固件收到 `[2,0,0x6B,0]` 后该键不输出任何按键。驱动/GUI 在
-  键盘动作中把它标为「禁用按键」，CLI 可用 `--action disabled`（`none`/`off` 同义）。
+- **禁用按键**：厂商把 `0x6B` 标为「禁用按键」（通用 HID 中为 F16，但 X87
+  没有 F16 键）。真机固件 1.23 实测：Menu 槽位 86 写入后能回读，但物理 Menu
+  仍输出默认键码（`=` / 左 Alt 互换正常，说明 `SET_KEY` 生效）；`0x6B` 与
+  ScrollLock 重映射都不能禁用 Menu。因此驱动/GUI 把 `0x6B` 作为「禁用按键」
+  方案标记，Menu 键由 `eweadnd` 在 Linux 输入层（evdev）临时映射为
+  `KEY_UNKNOWN` 实现，见 `docs/architecture.md`；其他按键未验证该哨兵，勿依赖。
 
 Consumer（pageType=3）使用 16-bit Consumer usage，例如音量+ `0x00E9`、
 音量- `0x00EA`、静音 `0x00E2`、播放/暂停 `0x00CD`；完整列表见

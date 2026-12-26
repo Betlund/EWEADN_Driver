@@ -34,7 +34,9 @@ eweadnd ─────────────┤
 - `eweadn-config`：`Profile` / `Settings` / `Config` 的 serde 模型，`ConfigStore`
   负责 XDG 路径、原子写入（tmp + fsync + rename，权限 600）、`.bak` 崩溃恢复与
   损坏配置修复。
-- `eweadnd`：唯一会打开设备、唯一会写配置文件的进程。
+- `eweadnd`：唯一会打开设备、唯一会写配置文件的进程。固件对 Menu 槽位的改键
+  不生效，因此当应用方案把 Menu 标为禁用时，守护进程会在 Linux 输入层（evdev）
+  把 Menu scancode 临时映射为 `KEY_UNKNOWN`；切换方案、断连或退出时恢复。
 - `eweadn-cli` / `eweadn-gui`：IPC 客户端；GUI 额外负责主题跟随与 systemd 用户服务控制。
 
 ## 3. 守护进程
