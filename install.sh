@@ -169,8 +169,9 @@ if [[ $NO_SERVICE == 0 ]]; then
     rm -f "$unit_tmp"
     if command -v systemctl >/dev/null 2>&1; then
         if run systemctl --user daemon-reload 2>/dev/null && \
-           run systemctl --user enable --now eweadnd.service 2>/dev/null; then
-            log "服务已启用并启动：eweadnd.service"
+           run systemctl --user enable eweadnd.service 2>/dev/null && \
+           run systemctl --user restart eweadnd.service 2>/dev/null; then
+            log "服务已启用并重启：eweadnd.service"
         else
             printf '\033[1;33m警告:\033[0m 无法连接 systemd 用户实例。\n'
             printf '      请登录桌面会话后手动执行: systemctl --user enable --now eweadnd.service\n'
