@@ -205,7 +205,8 @@ The frontend has a left sidebar with six pages and a persistent header.
    measured duration.
 3. **按键映射 (keymap)** — interactive 87-key board using `catalog.keymap`;
    click a key to open an editor panel with the current action and category tabs
-   `默认 / 键盘 / 多媒体 / 鼠标 / 功能 / SOCD`; searchable lists; set action,
+   `默认 / 禁用 / 键盘 / 多媒体 / 鼠标 / 功能 / SOCD`; searchable lists; the
+   `禁用` tab offers a one-click "禁用此键" action; set action,
    restore single key, restore all. Changes autosave through `profile_update`
    (debounce ~350 ms) and mark the profile as dirty (chip "未应用"); the header
    "应用到键盘" button calls `profile_activate`. Fixed slots (Fn) are marked and

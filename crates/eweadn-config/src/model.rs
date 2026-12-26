@@ -309,6 +309,28 @@ impl Profile {
         self.keys.get(&MENU_SLOT).is_some_and(Action::is_disabled)
     }
 
+    /// Factory HID usages of the physical keys this profile marks disabled.
+    ///
+    /// `eweadnd` suppresses these usages (plus the vendor `0x6B` sentinel) at
+    /// the Linux input layer while the profile is applied; writing `0x6B` into
+    /// the firmware table alone is not reliable for every key.
+    pub fn disabled_key_usages(&self) -> Vec<u8> {
+        let keymap = eweadn_proto::keymap();
+        let mut usages: Vec<u8> = self
+            .keys
+            .iter()
+            .filter(|(_, action)| action.is_disabled())
+            .filter_map(|(slot, _)| {
+                keymap
+                    .key(*slot)
+                    .and_then(|key| u8::try_from(key.usage).ok())
+            })
+            .collect();
+        usages.sort_unstable();
+        usages.dedup();
+        usages
+    }
+
     /// Build the full 128-slot firmware table for this profile.
     pub fn key_table(&self) -> Result<KeyTable, ConfigError> {
         KeyTable::with_overrides(&self.keys)
@@ -746,6 +768,7 @@ mod tests {
     fn starter_overwatch_profile_swaps_equals_and_left_alt() {
         let profile = Profile::overwatch_mode();
         assert!(profile.disables_menu());
+        assert_eq!(profile.disabled_key_usages(), vec![101]);
         assert!(!Profile::cs_mode().disables_menu());
         let table = profile.key_table().unwrap();
         // `=` (slot 28) now sends Left Alt (0xE2), Left Alt (slot 82) sends `=` (0x2E).
@@ -761,6 +784,15 @@ mod tests {
             table.slot(17).unwrap(),
             eweadn_proto::keymap().key(17).unwrap().default
         );
+    }
+
+    #[test]
+    fn profile_reports_disabled_key_default_usages() {
+        let mut profile = Profile::cs_mode();
+        profile.keys.insert(49, Action::disabled()); // A -> 0x04
+        profile.keys.insert(86, Action::disabled()); // Menu -> 0x65
+        profile.keys.insert(81, Action::disabled()); // Win -> 0xE3
+        assert_eq!(profile.disabled_key_usages(), vec![0x04, 0x65, 0xE3]);
     }
 
     fn legacy_schema_1_overwatch() -> Config {

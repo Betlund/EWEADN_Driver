@@ -34,7 +34,8 @@
   点「应用到键盘」才会真正写入固件；守护进程会做内容比对，重复应用同一方案时
   跳过写入，应用通常 50–300 ms；内置默认 / CS / 守望先锋 / 办公预置，其中
   守望先锋预置换 `=` ↔ 左 Alt、把 Win 映射为 ScrollLock（避免误触开始菜单）
-  并禁用 Menu 键（Menu 由 Linux 输入层屏蔽，需守护进程用户属于 `input` 组）。
+  并禁用 Menu 键（Menu/任意禁用键由 Linux 输入层屏蔽，需守护进程用户属于
+  `input` 组）。
 - **图形界面**：Tauri 2 + 原生 ES module 前端（无打包步骤、无外部依赖），
   概览 / 配置方案 / 按键映射 / 灯效 / 性能 / 设置六个页面，87 键真实几何键盘、
   22 种灯效动画预览、未应用状态提示、服务状态与诊断入口。
@@ -48,7 +49,7 @@
 - **GitHub Releases 自动更新**：GUI 设置页「软件更新」与 `eweadn update check/install`
   从 GitHub 下载发布包，校验 SHA-256 后原子替换 `eweadn`/`eweadnd`/`eweadn-gui`；
   推送 `v*` 标签由 GitHub Actions 自动构建发布。
-- **可测试性**：内置完整固件模拟器；148 个 Rust 单元测试、50 项端到端测试与 27 项 UI 自动化检查全部无需硬件。
+- **可测试性**：内置完整固件模拟器；148 个 Rust 单元测试、52 项端到端测试与 28 项 UI 自动化检查全部无需硬件。
 
 ## 支持设备
 
@@ -121,7 +122,7 @@ eweadn-gui         # 打开图形界面
 | --- | --- |
 | **概览** | 设备状态/固件/电量、87 键键盘预览、方案选择（选中后点「应用到键盘」写入）、回报率/休眠/消抖/灯效指标、最近活动 |
 | **配置方案** | 新建/复制/编辑/导出/导入/删除方案；点击卡片选中，点「应用」写入键盘；已写入的方案打勾 |
-| **按键映射** | 点击任意物理键，从 120 个键盘动作 / 17 个媒体动作 / 7 个鼠标动作 / 153 个厂商功能 / 4 种 SOCD 中选择（支持 A+D、W+S 等多组配对，并可指定第 1/2 键优先级）；单键或全部恢复出厂；Fn 键由固件固定 |
+| **按键映射** | 点击任意物理键，在「默认 / 禁用 / 键盘 / 多媒体 / 鼠标 / 功能 / SOCD」中选择；「禁用」标签页可一键屏蔽任意按键（输入层拦截）；支持 A+D、W+S 等多组 SOCD 配对与第 1/2 键优先级；单键或全部恢复出厂；Fn 键由固件固定 |
 | **灯效** | 22 种灯效动画预览、主/副色、幻彩模式、亮度/速度 1–5 档、方向、心动时刻子模式；修改只保存到方案，点「应用到键盘」后写入 |
 | **性能** | 回报率 125/250/500/1000 Hz、消抖 1–5 档、无线休眠 0–30 分钟、Win 锁、Windows/macOS 模式；修改保存到方案，点「应用到键盘」写入；恢复出厂需输入 RESET 确认 |
 | **设置** | 主题（跟随系统/浅色/深色）、开机自启动与服务控制、socket/HTTP/token 信息、全部方案导入导出、GitHub 软件更新、关于 |
@@ -148,7 +149,7 @@ eweadn keys set --key A --action socd:4              # A + D 组成 SOCD 配对
 eweadn keys set --key D --action socd:4              # 两个键要选相同模式
 eweadn keys set --key F1 --action consumer:233       # F1 → 音量+
 eweadn keys set --key F2 --action func:11            # F2 → 厂商功能（灯光效果切换）
-eweadn keys set --key Menu --action disabled          # 禁用 Menu（输入层屏蔽）
+eweadn keys set --key Caps --action disabled          # 禁用任意键（输入层屏蔽）
 eweadn keys set --key Win --action keyboard:71        # Win → ScrollLock（游戏等效禁用）
 eweadn keys reset --key Caps
 eweadn keys reset --all

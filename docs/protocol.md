@@ -270,8 +270,9 @@ pageType=2 + 默认 HID usage，Fn 键特殊写 `[2,0,0xAF,0]`），叠加方案
   没有 F16 键）。真机固件 1.23 实测：Menu 槽位 86 写入后能回读，但物理 Menu
   仍输出默认键码（`=` / 左 Alt 互换正常，说明 `SET_KEY` 生效）；`0x6B` 与
   ScrollLock 重映射都不能禁用 Menu。因此驱动/GUI 把 `0x6B` 作为「禁用按键」
-  方案标记，Menu 键由 `eweadnd` 在 Linux 输入层（evdev）临时映射为
-  `KEY_UNKNOWN` 实现，见 `docs/architecture.md`；其他按键未验证该哨兵，勿依赖。
+  方案标记；`eweadnd` 在 Linux 输入层（evdev）同时拦截每个被禁用键的**出厂
+  usage scancode** 和 `0x6B` 哨兵（映射为 `KEY_UNKNOWN`），从而覆盖 Menu 这类
+  硬连键和普通键，见 `docs/architecture.md`。该机制需要 `input` 组读写权限。
 
 Consumer（pageType=3）使用 16-bit Consumer usage，例如音量+ `0x00E9`、
 音量- `0x00EA`、静音 `0x00E2`、播放/暂停 `0x00CD`；完整列表见

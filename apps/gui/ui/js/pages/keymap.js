@@ -23,6 +23,7 @@ import { debounce, errorText } from "../format.js";
 
 const CATEGORIES = [
   { id: "default", label: "默认" },
+  { id: "disabled", label: "禁用" },
   { id: "keyboard", label: "键盘" },
   { id: "consumer", label: "多媒体" },
   { id: "mouse", label: "鼠标" },
@@ -31,6 +32,7 @@ const CATEGORIES = [
 ];
 
 const TYPE_TO_CATEGORY = { keyboard: "keyboard", consumer: "consumer", mouse: "mouse", func: "func", socd: "socd" };
+const DISABLED_USAGE = 0x6b;
 
 export function createKeymapPage() {
   let root = null;
@@ -309,6 +311,7 @@ export function createKeymapPage() {
 
   function actionTabFor(action) {
     if (!action) return "default";
+    if (action.type === "keyboard" && Number(action.usage) === DISABLED_USAGE) return "disabled";
     return TYPE_TO_CATEGORY[action.type] || "keyboard";
   }
 
@@ -531,7 +534,7 @@ export function createKeymapPage() {
       listHost.replaceChildren();
       const actions = actionsData();
       const isDefault = activeTab === "default";
-      searchHost.classList.toggle("hidden", isDefault);
+      searchHost.classList.toggle("hidden", isDefault || activeTab === "disabled");
       if (isDefault) {
         const factoryLabel = `出厂默认 · ${key.label || "空格"}`;
         listHost.append(
@@ -555,10 +558,27 @@ export function createKeymapPage() {
         );
         return;
       }
+      if (activeTab === "disabled") {
+        const disabledAction = { type: "keyboard", usage: DISABLED_USAGE };
+        const selected =
+          keys[slot]?.type === "keyboard" && Number(keys[slot].usage) === DISABLED_USAGE;
+        listHost.append(
+          h("div", { class: "action-group-label", text: "禁用按键" }),
+          row(
+            disabledAction,
+            {
+              label: "禁用此键",
+              desc: "屏蔽该按键：按下不输出任何按键（由 Linux 输入层拦截；需 input 组权限）",
+            },
+            selected
+          )
+        );
+        return;
+      }
       if (!actions) return;
       if (activeTab === "keyboard") {
         groupedList(
-          actions.keyboard,
+          actions.keyboard.filter((item) => Number(item.usage) !== DISABLED_USAGE),
           actions.keyboard_groups,
           (item) => ({ type: "keyboard", usage: item.usage }),
           (item) => `HID 0x${item.usage.toString(16).toUpperCase().padStart(2, "0")}`

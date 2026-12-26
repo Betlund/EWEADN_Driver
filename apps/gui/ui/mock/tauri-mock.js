@@ -20,7 +20,7 @@ const previewDisconnected = params.get("disconnected") === "1";
 const previewDaemonOff = params.get("daemon") === "off";
 const previewUpdate = params.get("update") === "available";
 const previewLightingOff = params.get("lighting") === "off";
-const APP_VERSION = "0.2.5";
+const APP_VERSION = "0.2.6";
 
 // ---------------------------------------------------------------------------
 // seed state

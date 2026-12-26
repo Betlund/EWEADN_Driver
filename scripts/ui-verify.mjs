@@ -432,6 +432,39 @@ async function main() {
   const { errors: daemonErrors, failed: daemonFailed } = cdp.takeErrors();
   record("state:daemon-off", { daemonDownText, errors: daemonErrors, failed: daemonFailed });
 
+  // --- dedicated disable-key tab ------------------------------------------
+  await cdp.navigate(`${BASE}?theme=dark&page=keymap`);
+  await sleep(800);
+  await cdp.click('.key[data-slot="100"]');
+  await sleep(500);
+  const hasDisableTab = await cdp.evaluate(
+    "Boolean(document.querySelector('#tab-disabled'))"
+  );
+  await cdp.click("#tab-disabled");
+  await sleep(400);
+  const disableRows = await cdp.evaluate(
+    "document.querySelectorAll('.key-editor-list button.action-row').length"
+  );
+  await cdp.evaluate(`(() => {
+    document.querySelector('.key-editor-list button.action-row')?.click();
+    return true;
+  })()`);
+  await sleep(500);
+  const disableCurrent = await cdp.evaluate(
+    "document.querySelector('.key-editor-list button.action-row.is-current')?.textContent || ''"
+  );
+  const { errors: disableErrors, failed: disableFailed } = cdp.takeErrors();
+  record("interaction:disable-key", {
+    hasDisableTab,
+    disableRows,
+    selected: disableCurrent.includes('禁用此键'),
+    errors: disableErrors,
+    failed: disableFailed,
+  });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(400);
+
   // --- SOCD multi-pair editor ---------------------------------------------
   await cdp.navigate(`${BASE}?theme=dark&page=keymap`);
   await sleep(800);

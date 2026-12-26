@@ -11,7 +11,7 @@ use eweadn_proto::{ops, GameMode, KeyTable, LedEffect, Response};
 use serde_json::json;
 
 use crate::daemon::{Command, Daemon};
-use crate::menu_filter::MenuFilter;
+use crate::key_filter::DisabledKeyFilter;
 use crate::types::{
     ActivationResult, ApplyPhase, CreateProfileInput, DeviceRuntime, DeviceState, HardwareState,
     LightingState, ProfilePatch, SettingsPatch,
@@ -52,12 +52,12 @@ struct Runtime {
     last_applied_had_macros: bool,
     last_info_poll: Instant,
     last_connect_attempt: Option<Instant>,
-    menu_filter: MenuFilter,
+    key_filter: DisabledKeyFilter,
 }
 
 /// Entry point for the device loop thread.
 pub fn run(daemon: Arc<Daemon>, rx: Receiver<Command>) {
-    let menu_filter = MenuFilter::new(!daemon.mock);
+    let key_filter = DisabledKeyFilter::new(!daemon.mock);
     let mut runtime = Runtime {
         daemon,
         rx,
@@ -68,7 +68,7 @@ pub fn run(daemon: Arc<Daemon>, rx: Receiver<Command>) {
         last_applied_had_macros: true,
         last_info_poll: Instant::now(),
         last_connect_attempt: None,
-        menu_filter,
+        key_filter,
     };
     runtime.event_loop();
 }
@@ -302,7 +302,7 @@ impl Runtime {
             .device
             .lighting_disabled;
         if !enabled {
-            self.menu_filter.set_disabled(false);
+            self.key_filter.set_disabled_usages(&[]);
             if override_off {
                 // External lighting override still applies even when automatic
                 // profile application is disabled.
@@ -332,7 +332,7 @@ impl Runtime {
     fn drop_session(&mut self) {
         self.session = None;
         self.applied = None;
-        self.menu_filter.set_disabled(false);
+        self.key_filter.set_disabled_usages(&[]);
         // Keep `last_applied_had_macros`: the firmware macro table survives a
         // USB reconnect, so the next apply must still know whether to clear it.
     }
@@ -775,7 +775,7 @@ impl Runtime {
         self.session = Some(session);
         self.applied = None;
         self.last_applied_had_macros = false;
-        self.menu_filter.set_disabled(false);
+        self.key_filter.set_disabled_usages(&[]);
         self.daemon.update_device(|device| {
             device.lighting_disabled = false;
         });
@@ -923,6 +923,11 @@ impl Runtime {
         });
     }
 
+    fn sync_disabled_key_filter(&mut self, profile: &Profile) {
+        let usages = profile.disabled_key_usages();
+        self.key_filter.set_disabled_usages(&usages);
+    }
+
     fn apply_profile(&mut self, profile: &Profile) -> Result<u64, String> {
         let table = profile.key_table().map_err(|error| error.to_string())?;
         let lighting_disabled = self
@@ -964,7 +969,7 @@ impl Runtime {
                 apply.last_duration_ms = duration;
                 apply.error = None;
             });
-            self.menu_filter.set_disabled(profile.disables_menu());
+            self.sync_disabled_key_filter(profile);
             tracing::info!(profile = %profile.name, "配置方案内容未变化，跳过写入");
             return Ok(duration);
         }
@@ -1014,7 +1019,7 @@ impl Runtime {
                         mode: profile.performance.clone(),
                         macros: profile.macros.clone(),
                     });
-                    self.menu_filter.set_disabled(profile.disables_menu());
+                    self.sync_disabled_key_filter(profile);
                 }
                 Ok(duration)
             }
@@ -1290,7 +1295,7 @@ impl Runtime {
                 }
             });
             if was_applied {
-                self.menu_filter.set_disabled(updated.disables_menu());
+                self.sync_disabled_key_filter(&updated);
             }
         }
         self.daemon.broadcast_config();
