@@ -115,6 +115,7 @@ if [[ -n "$PROFILE_ID" ]]; then ok "创建方案 $PROFILE_ID"; else fail "创建
 expect_contains "$(cli profiles show "$PROFILE_ID")" "E2E 测试" "读取新方案"
 expect_contains "$(cli profiles use 守望先锋模式)" "守望先锋模式" "切换到守望先锋预设"
 expect_contains "$(cli --json device keys)" '"usage": 107' "守望先锋预设禁用 Menu 键"
+expect_contains "$(cli --json device keys)" '"usage": 71' "守望先锋预设将 Win 映射为 ScrollLock"
 expect_contains "$(cli profiles use 默认方案)" "默认方案" "切回默认方案"
 
 step "按键与灯效写入"

@@ -20,7 +20,7 @@ const previewDisconnected = params.get("disconnected") === "1";
 const previewDaemonOff = params.get("daemon") === "off";
 const previewUpdate = params.get("update") === "available";
 const previewLightingOff = params.get("lighting") === "off";
-const APP_VERSION = "0.2.4";
+const APP_VERSION = "0.2.5";
 
 // ---------------------------------------------------------------------------
 // seed state
@@ -118,13 +118,15 @@ const profiles = [
   {
     id: "p_9d4f0c21",
     name: "守望先锋模式",
-    description: "标准布局；= 与左 Alt 互换",
+    description: "标准布局；= 与左 Alt 互换、Win 键等效禁用、Menu 已禁用，适合守望先锋",
     color: "#FF9F43",
     created_at_ms: T - 14 * hour,
     updated_at_ms: T - 2 * hour,
     keys: {
       28: { type: "keyboard", usage: 226 },
       82: { type: "keyboard", usage: 46 },
+      81: { type: "keyboard", usage: 71 },
+      86: { type: "keyboard", usage: 107 },
     },
     led: led({ mode: 1, rgb: { r: 255, g: 255, b: 255 }, brightness: 5, speed: 5 }),
     performance: perf({ report_rate: 3, debounce_level: 3, sleep_time_min: 3 }),
